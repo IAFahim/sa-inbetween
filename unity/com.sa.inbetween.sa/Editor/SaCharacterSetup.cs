@@ -37,6 +37,17 @@ namespace SA.Inbetween.Clips.Editor
             return SaClipExport.TryExport(clip, model, path, out family, out error);
         }
 
+        internal static RigAuthoring ConfigureRig(GameObject instance)
+        {
+            var rig = CharacterSetup.Configure(instance);
+            rig.Engine = Engine.Cpu;
+            rig.DiscoverClips = false;
+            rig.Autoplay = null;
+            if (!(rig.SampleRate > 0f) || !float.IsFinite(rig.SampleRate))
+                rig.SampleRate = FamilyClips.DefaultSampleRate;
+            return rig;
+        }
+
         public static bool TryCreate(GameObject model, SaClipAsset clip, Scene scene, Vector3 place, out SaClipPlayer player, out string error)
         {
             player = null;
@@ -57,10 +68,7 @@ namespace SA.Inbetween.Clips.Editor
                 var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(modelPath), sub);
                 instance.name = model.name + Suffix;
                 instance.transform.SetPositionAndRotation(place, Quaternion.identity);
-                var rig = CharacterSetup.Configure(instance);
-                rig.Engine = Engine.Cpu;
-                rig.DiscoverClips = false;
-                rig.Autoplay = null;
+                var rig = ConfigureRig(instance);
                 var shared = rig.gameObject.AddComponent<SharedFamilyAuthoring>();
                 shared.Rig = rig;
                 shared.Clips = new List<AnimationClip> { family };

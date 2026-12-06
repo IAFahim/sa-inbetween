@@ -8,6 +8,14 @@ namespace SA.Inbetween.Clips
         public static bool TryFind(EntityManager manager, string character, out Entity entity, out string status)
         {
             entity = Entity.Null;
+            var named = !string.IsNullOrEmpty(character);
+            var name = new FixedString64Bytes();
+            if (named && name.CopyFrom(character) != CopyError.None)
+            {
+                status = "Character names must fit in " + name.Capacity + " UTF-8 bytes. Rename the object that has Shared Family Authoring and update Character.";
+                return false;
+            }
+
             using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<SharedClipAsset>(), ComponentType.ReadOnly<SharedContribution>());
             using var entities = query.ToEntityArray(Allocator.Temp);
             if (entities.Length == 0)
@@ -16,7 +24,7 @@ namespace SA.Inbetween.Clips
                 return false;
             }
 
-            if (string.IsNullOrEmpty(character))
+            if (!named)
             {
                 if (entities.Length == 1)
                 {
@@ -29,8 +37,6 @@ namespace SA.Inbetween.Clips
                 return false;
             }
 
-            var name = new FixedString64Bytes();
-            name.CopyFromTruncated(character);
             var hash = Names.Hash(name);
             var matches = 0;
             var match = Entity.Null;

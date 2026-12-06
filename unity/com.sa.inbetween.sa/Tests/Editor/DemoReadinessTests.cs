@@ -33,6 +33,9 @@ namespace SA.Inbetween.Clips.Tests
                 window.Use(recipe);
                 Assert.IsTrue(window.Generate(), window.Message);
                 var begun = EditorApplication.timeSinceStartup;
+                var pid = -1;
+                yield return PlaytestTests.Until(() => (pid = tools.Pid("generate")) > 0 || !RecipeRunner.IsRunning(recipe), 10.0);
+                Assert.Greater(pid, 0, "the hung generator never reported its PID");
                 yield return PlaytestTests.Until(() => !RecipeRunner.IsRunning(recipe), 30.0);
                 var waited = EditorApplication.timeSinceStartup - begun;
                 Assert.IsFalse(RecipeRunner.IsRunning(recipe), "the hung step was never stopped");
@@ -44,7 +47,6 @@ namespace SA.Inbetween.Clips.Tests
                 StringAssert.Contains("Nothing was written", window.Message);
                 Assert.IsNull(recipe.Output);
                 Assert.IsFalse(File.Exists(RecipeRunner.OutputPath(recipe)));
-                var pid = tools.Pid("generate");
                 yield return PlaytestTests.Until(() => !PlaytestTests.Alive(pid), 5.0);
                 Assert.IsFalse(PlaytestTests.Alive(pid), "the generator process was left running");
                 Assert.IsTrue(window.CanGenerate(), "Generate must be pressable again");

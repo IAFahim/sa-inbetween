@@ -1,4 +1,3 @@
-using Unity.Collections;
 using Unity.Entities;
 using UnityEngine;
 
@@ -18,10 +17,10 @@ namespace SA.Inbetween.Clips
 
         World world;
         Entity entity;
-        int clipIndex = -1;
+        SaClipHandle clip;
         bool wanted;
 
-        public bool IsPlaying => clipIndex >= 0;
+        public bool IsPlaying => clip.IsValid && world != null && world.IsCreated && SaClipRuntime.IsAttached(world.EntityManager, entity, clip);
 
         bool previousRunInBackground;
 
@@ -45,7 +44,7 @@ namespace SA.Inbetween.Clips
 #if UNITY_EDITOR
         void LateUpdate()
         {
-            if (clipIndex < 0)
+            if (!clip.IsValid)
                 return;
             UnityEditor.EditorApplication.QueuePlayerLoopUpdate();
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
@@ -57,24 +56,21 @@ namespace SA.Inbetween.Clips
             wanted = true;
         }
 
-        void Hold()
+        void Hold(EntityManager manager)
         {
-            if (world == null || !world.IsCreated || !world.EntityManager.Exists(entity) || !world.EntityManager.HasBuffer<SharedContribution>(entity))
-                return;
-            var manager = world.EntityManager;
             manager.CompleteAllTrackedJobs();
             var contributions = manager.GetBuffer<SharedContribution>(entity);
             for (var i = 0; i < contributions.Length; i++)
-                if (contributions[i].Clip == clipIndex && contributions[i].Weight >= 1f)
+                if (contributions[i].Clip == clip.Slot && contributions[i].Weight >= 1f)
                     return;
-            SharedFamilyControl.PlaySingle(ref contributions, clipIndex);
+            SharedFamilyControl.PlaySingle(ref contributions, clip.Slot);
         }
 
         public void Stop()
         {
-            if (clipIndex >= 0 && world != null && world.IsCreated)
-                SaClipRuntime.Detach(world.EntityManager, entity, clipIndex);
-            clipIndex = -1;
+            if (clip.IsValid && world != null && world.IsCreated)
+                SaClipRuntime.Detach(world.EntityManager, entity, clip);
+            clip = default;
             world = null;
             wanted = false;
             Status = "Stopped";
@@ -82,9 +78,15 @@ namespace SA.Inbetween.Clips
 
         void Update()
         {
-            if (clipIndex >= 0)
+            if (clip.IsValid)
             {
-                Hold();
+                if (IsPlaying)
+                    Hold(world.EntityManager);
+                else
+                {
+                    Stop();
+                    Status = SaClipRuntime.PlaybackUnavailable;
+                }
                 return;
             }
 
@@ -110,7 +112,7 @@ namespace SA.Inbetween.Clips
                 return;
             }
 
-            if (!SaClipRuntime.TryAttach(manager, found, Clip.Bytes, Loop, StartExactly, out clipIndex, out var error))
+            if (!SaClipRuntime.TryAttach(manager, found, Clip.Bytes, Loop, StartExactly, out clip, out var error))
             {
                 Status = error;
                 wanted = false;

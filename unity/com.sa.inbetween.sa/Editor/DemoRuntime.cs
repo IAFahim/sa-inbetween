@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using SA.Editor;
 using Unity.Scenes;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -54,10 +53,7 @@ namespace SA.Inbetween.Clips.Editor
                 var instance = (GameObject)PrefabUtility.InstantiatePrefab(model, sub);
                 instance.name = CharacterName;
                 instance.transform.SetPositionAndRotation(SaCharacterPlace, Quaternion.identity);
-                var rig = CharacterSetup.Configure(instance);
-                rig.Engine = Engine.Cpu;
-                rig.DiscoverClips = false;
-                rig.Autoplay = null;
+                var rig = SaCharacterSetup.ConfigureRig(instance);
                 var shared = rig.gameObject.AddComponent<SharedFamilyAuthoring>();
                 shared.Rig = rig;
                 shared.Clips = new List<AnimationClip> { family };
