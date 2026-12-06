@@ -129,63 +129,13 @@ public sealed class OnnxNetwork : INetwork, IDisposable
 
         try
         {
-            var globalRoot = new DenseTensor<float>(new int[] { 1, NetworkShapes.Frames, NetworkShapes.GlobalRootWidth });
-            var globalSpan = inputs.GlobalRootValues.Span;
-            for (var f = 0; f < NetworkShapes.Frames; f++)
-            {
-                for (var w = 0; w < NetworkShapes.GlobalRootWidth; w++)
-                {
-                    globalRoot[0, f, w] = globalSpan[(f * NetworkShapes.GlobalRootWidth) + w];
-                }
-            }
-
-            var hasGlobal = new DenseTensor<int>(new int[] { 1, NetworkShapes.Frames });
-            var hasGlobalSpan = inputs.HasGlobalRootValues.Span;
-            for (var f = 0; f < NetworkShapes.Frames; f++)
-            {
-                hasGlobal[0, f] = hasGlobalSpan[f];
-            }
-
-            var localRoot = new DenseTensor<float>(new int[] { 1, NetworkShapes.Frames, NetworkShapes.LocalRootWidth });
-            var localSpan = inputs.LocalRootValues.Span;
-            for (var f = 0; f < NetworkShapes.Frames; f++)
-            {
-                for (var w = 0; w < NetworkShapes.LocalRootWidth; w++)
-                {
-                    localRoot[0, f, w] = localSpan[(f * NetworkShapes.LocalRootWidth) + w];
-                }
-            }
-
-            var hasLocalRoot = new DenseTensor<int>(new int[] { 1, NetworkShapes.Frames });
-            var hasLocalRootSpan = inputs.HasLocalRootValues.Span;
-            for (var f = 0; f < NetworkShapes.Frames; f++)
-            {
-                hasLocalRoot[0, f] = hasLocalRootSpan[f];
-            }
-
-            var localPoses = new DenseTensor<float>(new int[] { 1, NetworkShapes.Frames, NetworkShapes.LocalPoseWidth });
-            var localPosesSpan = inputs.LocalPoses.Span;
-            for (var f = 0; f < NetworkShapes.Frames; f++)
-            {
-                for (var w = 0; w < NetworkShapes.LocalPoseWidth; w++)
-                {
-                    localPoses[0, f, w] = localPosesSpan[(f * NetworkShapes.LocalPoseWidth) + w];
-                }
-            }
-
-            var hasLocalPoses = new DenseTensor<int>(new int[] { 1, NetworkShapes.Frames });
-            var hasLocalPosesSpan = inputs.HasLocalPoses.Span;
-            for (var f = 0; f < NetworkShapes.Frames; f++)
-            {
-                hasLocalPoses[0, f] = hasLocalPosesSpan[f];
-            }
-
-            var allowed = new DenseTensor<int>(new int[] { 1, NetworkShapes.TokenSlots });
-            var allowedSpan = inputs.AllowedPredNumTokens.Span;
-            for (var s = 0; s < NetworkShapes.TokenSlots; s++)
-            {
-                allowed[0, s] = allowedSpan[s];
-            }
+            var globalRoot = InputTensor(inputs.GlobalRootValues, 1, NetworkShapes.Frames, NetworkShapes.GlobalRootWidth);
+            var hasGlobal = InputTensor(inputs.HasGlobalRootValues, 1, NetworkShapes.Frames);
+            var localRoot = InputTensor(inputs.LocalRootValues, 1, NetworkShapes.Frames, NetworkShapes.LocalRootWidth);
+            var hasLocalRoot = InputTensor(inputs.HasLocalRootValues, 1, NetworkShapes.Frames);
+            var localPoses = InputTensor(inputs.LocalPoses, 1, NetworkShapes.Frames, NetworkShapes.LocalPoseWidth);
+            var hasLocalPoses = InputTensor(inputs.HasLocalPoses, 1, NetworkShapes.Frames);
+            var allowed = InputTensor(inputs.AllowedPredNumTokens, 1, NetworkShapes.TokenSlots);
 
             var ortInputs = new List<NamedOnnxValue>(7);
             ortInputs.Add(NamedOnnxValue.CreateFromTensor("global_root_values", globalRoot));
@@ -225,14 +175,7 @@ public sealed class OnnxNetwork : INetwork, IDisposable
                 return new ValueTask<Result<NetworkOutputs, Fault>>(Result.Error<NetworkOutputs, Fault>(Faults.Of(FaultCode.BackendUnavailable, 0, 2)));
             }
 
-            var count = NetworkShapes.OutputFrames * NetworkShapes.OutputWidth;
-            var motionsArray = new float[count];
-            for (var i = 0; i < count; i++)
-            {
-                motionsArray[i] = motionsTensor.GetValue(i);
-            }
-
-            var outputs = new NetworkOutputs(Blocks.Of(motionsArray), tokenValue);
+            var outputs = new NetworkOutputs(CopyMotions(motionsTensor), tokenValue);
             return new ValueTask<Result<NetworkOutputs, Fault>>(NetworkTensors.ParseOutputs(outputs));
         }
         catch (OnnxRuntimeException)
@@ -251,6 +194,31 @@ public sealed class OnnxNetwork : INetwork, IDisposable
         {
             return new ValueTask<Result<NetworkOutputs, Fault>>(Result.Error<NetworkOutputs, Fault>(Faults.Of(FaultCode.BackendUnavailable, 0, 2)));
         }
+    }
+
+    internal static DenseTensor<T> InputTensor<T>(Block<T> input, params int[] dimensions)
+        where T : IEquatable<T>
+    {
+        var tensor = new DenseTensor<T>(dimensions);
+        input.Span.CopyTo(tensor.Buffer.Span);
+        return tensor;
+    }
+
+    internal static Block<float> CopyMotions(Tensor<float> motions)
+    {
+        const int Count = NetworkShapes.OutputFrames * NetworkShapes.OutputWidth;
+        if (motions is DenseTensor<float> dense && !dense.IsReversedStride)
+        {
+            return Blocks.Copy<float>(dense.Buffer.Span.Slice(0, Count));
+        }
+
+        var values = new float[Count];
+        for (var i = 0; i < Count; i++)
+        {
+            values[i] = motions.GetValue(i);
+        }
+
+        return Blocks.Of(values);
     }
 
     public void Dispose()

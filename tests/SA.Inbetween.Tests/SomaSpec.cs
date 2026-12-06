@@ -440,6 +440,59 @@ public class ModelPoseMappingSpec
         });
 
     [Fact]
+    public void WithModelPoseAndRoot_matches_the_separate_copy_and_parse() =>
+        Props.Check(Gen.Select(Gens.Pose, Gens.ModelPose, Gens.Transform), t =>
+        {
+            var root = t.Item3;
+            var values = Poses.WithModelPose(t.Item1, t.Item2).Values.Span.ToArray();
+            values[0] = root.Translation.X;
+            values[1] = root.Translation.Y;
+            values[2] = root.Translation.Z;
+            values[3] = root.Rotation.X;
+            values[4] = root.Rotation.Y;
+            values[5] = root.Rotation.Z;
+            values[6] = root.Rotation.W;
+            Assert.True(Blocks.BitwiseEqual(
+                Ok.Value(Poses.Parse(values)).Values,
+                Ok.Value(Poses.WithModelPoseAndRoot(t.Item1, t.Item2, root)).Values));
+        });
+
+    [Fact]
+    public void WithModelPoseAndRoot_rejects_nonfinite_and_nonnormalized_roots()
+    {
+        var values = new float[Poses.SkeletonFloatCount];
+        for (var i = 6; i < values.Length; i += Poses.FloatsPerJoint)
+        {
+            values[i] = 1f;
+        }
+
+        var pose = Ok.Value(Poses.Parse(values));
+        var model = Poses.ToModelPose(pose);
+        Assert.True(Poses.WithModelPoseAndRoot(pose, model, new(new(float.NaN, 0, 0), default)).TryGetFault(out var nonfinite));
+        Assert.Equal(Faults.Of(FaultCode.PoseValueNotFinite, 0, 0), nonfinite);
+        Assert.True(Poses.WithModelPoseAndRoot(pose, model, default).TryGetFault(out var rotation));
+        Assert.Equal(Faults.Of(FaultCode.PoseQuaternionNotUnit, 0, 0), rotation);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    public void WithModelPoseAndRoot_preserves_fault_positions(int index)
+    {
+        var v = new[] { 0f, 0f, 0f, 0f, 0f, 0f, 1f };
+        v[index] = float.PositiveInfinity;
+        var root = new RigidTransform<SomaModel>(new(v[0], v[1], v[2]), new(v[3], v[4], v[5], v[6]));
+        var pose = Fixtures.IdentityPose();
+        Assert.Equal(Faults.Of(FaultCode.PoseValueNotFinite, index, 0),
+            Ok.Fault(Poses.WithModelPoseAndRoot(pose, Poses.ToModelPose(pose), root)));
+    }
+
+    [Fact]
     public void WithModelPose_scatters_and_keeps_other_joints() =>
         Props.Check(Gen.Select(Gens.Pose, Gens.ModelPose), t =>
         {
