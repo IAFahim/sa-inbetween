@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using SA.Inbetween.Soma;
+using static SA.Inbetween.Contract.PoseBytes;
 
 namespace SA.Inbetween.Contract;
 
@@ -91,14 +92,17 @@ public static class Sha256s
 
     public static Sha256 Of(System.ReadOnlySpan<byte> data)
     {
-        using (var sha = SHA256.Create())
+        Span<byte> digest = stackalloc byte[ByteCount];
+#if NET10_0_OR_GREATER
+        SHA256.HashData(data, digest);
+#else
+        using var sha = SHA256.Create();
+        if (!sha.TryComputeHash(data, digest, out _))
         {
-            var input = data.ToArray();
-            var bytes = sha.ComputeHash(input);
-            var result = FromBytes(bytes);
-            result.TryGetValue(out var hash);
-            return hash;
+            return default;
         }
+#endif
+        return new Sha256(Blocks.Copy<byte>(digest));
     }
 
     private static int HexValue(char c)
@@ -177,7 +181,7 @@ public static class Recipes
         offset += 1;
         for (var i = 0; i < context.Length; i++)
         {
-            WritePose(destination, offset, context[i]);
+            PoseBytes.Write(destination.Slice(offset), context[i].Values.Span);
             offset += Poses.SkeletonFloatCount * 4;
         }
 
@@ -200,7 +204,7 @@ public static class Recipes
             var poses = target.Poses.Span;
             for (var p = 0; p < poses.Length; p++)
             {
-                WritePose(destination, offset, poses[p]);
+                PoseBytes.Write(destination.Slice(offset), poses[p].Values.Span);
                 offset += Poses.SkeletonFloatCount * 4;
             }
         }
@@ -255,7 +259,7 @@ public static class Recipes
         var contextPoses = new Pose[contextCount];
         for (var i = 0; i < contextCount; i++)
         {
-            var pose = ReadPose(source, offset);
+            var pose = ReadPose(source.Slice(offset));
             if (pose.TryGetFault(out var poseFault))
             {
                 return Result.Error<Recipe, Fault>(poseFault);
@@ -289,7 +293,7 @@ public static class Recipes
             var poses = new Pose[poseCount];
             for (var p = 0; p < poseCount; p++)
             {
-                var pose = ReadPose(source, offset);
+                var pose = ReadPose(source.Slice(offset));
                 if (pose.TryGetFault(out var poseFault))
                 {
                     return Result.Error<Recipe, Fault>(poseFault);
@@ -299,7 +303,7 @@ public static class Recipes
                 offset += Poses.SkeletonFloatCount * 4;
             }
 
-            targets[t] = new TargetSpec(Blocks.Of(poses), posesToUse, early, tokenOverride, ikMask);
+            targets[t] = new TargetSpec(new Block<Pose>(poses), posesToUse, early, tokenOverride, ikMask);
         }
 
         if (offset != source.Length)
@@ -308,7 +312,7 @@ public static class Recipes
         }
 
         var config = new GenerationConfig(tokenMin, tokenMax, correct == 1, wantTiming == 1, headingX, headingZ);
-        var request = new GenerationRequest(Blocks.Of(contextPoses), Blocks.Of(targets), config);
+        var request = new GenerationRequest(new Block<Pose>(contextPoses), new Block<TargetSpec>(targets), config);
         var parsed = Requests.Parse(request);
         if (parsed.TryGetFault(out var requestFault))
         {
@@ -330,32 +334,6 @@ public static class Recipes
         }
 
         return Sha256s.Of(buffer);
-    }
-
-    private static void WriteFloat(Span<byte> destination, int offset, float value) =>
-        BinaryPrimitives.WriteInt32LittleEndian(destination.Slice(offset), BitConverter.SingleToInt32Bits(value));
-
-    private static float ReadFloat(ReadOnlySpan<byte> source, int offset) =>
-        BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(source.Slice(offset)));
-
-    private static void WritePose(Span<byte> destination, int offset, Pose pose)
-    {
-        var values = pose.Values.Span;
-        for (var i = 0; i < values.Length; i++)
-        {
-            WriteFloat(destination, offset + (i * 4), values[i]);
-        }
-    }
-
-    private static Result<Pose, Fault> ReadPose(ReadOnlySpan<byte> source, int offset)
-    {
-        var values = new float[Poses.SkeletonFloatCount];
-        for (var i = 0; i < values.Length; i++)
-        {
-            values[i] = ReadFloat(source, offset + (i * 4));
-        }
-
-        return Poses.Parse(values);
     }
 
     private static Result<T, Fault> Fail<T>(FaultCode code, int index, int value) =>

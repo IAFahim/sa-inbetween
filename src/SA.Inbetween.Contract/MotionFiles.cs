@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using SA.Inbetween.Soma;
+using static SA.Inbetween.Contract.PoseBytes;
 
 namespace SA.Inbetween.Contract;
 
@@ -46,7 +47,7 @@ public static class MotionFiles
             AxisConvention.SomaModelYUpRightHanded,
             LengthUnit.Meters,
             result.Frames,
-            Blocks.Of(roots),
+            new Block<RigidTransform<SomaModel>>(roots),
             result.Contacts);
     }
 
@@ -88,7 +89,7 @@ public static class MotionFiles
         var offset = 52 + recipeSize;
         for (var i = 0; i < frames.Length; i++)
         {
-            WritePose(destination, offset, frames[i]);
+            PoseBytes.Write(destination.Slice(offset), frames[i].Values.Span);
             offset += Poses.SkeletonFloatCount * 4;
         }
 
@@ -160,7 +161,8 @@ public static class MotionFiles
             return Fail<MotionFile>(FaultCode.MotionFileTruncated, 0, source.Length);
         }
 
-        var recipe = Recipes.ReadCanonical(source.Slice(52, (int)recipeLength));
+        var recipeBytes = source.Slice(52, (int)recipeLength);
+        var recipe = Recipes.ReadCanonical(recipeBytes);
         if (recipe.TryGetFault(out var recipeFault))
         {
             return Result.Error<MotionFile, Fault>(recipeFault);
@@ -169,7 +171,7 @@ public static class MotionFiles
         recipe.TryGetValue(out var parsedRecipe);
         var stored = Sha256s.FromBytes(source.Slice(16, Sha256s.ByteCount));
         stored.TryGetValue(out var storedHash);
-        var computed = Recipes.Hash(parsedRecipe);
+        var computed = Sha256s.Of(recipeBytes);
         if (!computed.Bytes.Span.SequenceEqual(storedHash.Bytes.Span))
         {
             return Fail<MotionFile>(FaultCode.RecipeHashMismatch, 16, 0);
@@ -179,7 +181,7 @@ public static class MotionFiles
         var frames = new Pose[frameCount];
         for (var i = 0; i < frameCount; i++)
         {
-            var pose = ReadPose(source, offset);
+            var pose = ReadPose(source.Slice(offset));
             if (pose.TryGetFault(out var poseFault))
             {
                 return Result.Error<MotionFile, Fault>(poseFault);
@@ -209,35 +211,9 @@ public static class MotionFiles
             fps,
             (AxisConvention)axes,
             (LengthUnit)units,
-            Blocks.Of(frames),
-            Blocks.Of(roots),
-            Blocks.Of(contacts)));
-    }
-
-    private static void WriteFloat(Span<byte> destination, int offset, float value) =>
-        BinaryPrimitives.WriteInt32LittleEndian(destination.Slice(offset), BitConverter.SingleToInt32Bits(value));
-
-    private static float ReadFloat(ReadOnlySpan<byte> source, int offset) =>
-        BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(source.Slice(offset)));
-
-    private static void WritePose(Span<byte> destination, int offset, Pose pose)
-    {
-        var values = pose.Values.Span;
-        for (var i = 0; i < values.Length; i++)
-        {
-            WriteFloat(destination, offset + (i * 4), values[i]);
-        }
-    }
-
-    private static Result<Pose, Fault> ReadPose(ReadOnlySpan<byte> source, int offset)
-    {
-        var values = new float[Poses.SkeletonFloatCount];
-        for (var i = 0; i < values.Length; i++)
-        {
-            values[i] = ReadFloat(source, offset + (i * 4));
-        }
-
-        return Poses.Parse(values);
+            new Block<Pose>(frames),
+            new Block<RigidTransform<SomaModel>>(roots),
+            new Block<FootContacts>(contacts)));
     }
 
     private static void WriteTransform(Span<byte> destination, int offset, RigidTransform<SomaModel> transform)

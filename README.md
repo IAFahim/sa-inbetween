@@ -119,3 +119,19 @@ managed bytes allocated per operation in nine alternating rounds. It compares th
 old and current sidecar reconstruction for one frame, the largest ONNX input tensor
 (1 × 8 × 267), and the dense motion output (1 × 64 × 366). These are CPU boundary
 operations, not end-to-end clip generation time, peak process memory, or model inference.
+
+### Benchmark `.saib` and sidecar serialization
+
+```sh
+dotnet run -c Release --project tools/SA.Inbetween.CodecBenchmarks
+```
+
+The harness builds deterministic 18- and 58-frame clips and a 58-frame sidecar
+response. It verifies round trips, prints SHA-256 digests for byte parity, and
+reports median nanoseconds and allocated managed bytes per read or write. It
+uses in-memory buffers, not disk, sockets, or model inference.
+
+To compare an earlier checkout with this code, build the same harness twice:
+once normally and once with `-p:LibraryRoot=/absolute/path/to/earlier/checkout`.
+Use separate `-o` directories. Run the two DLLs on the same machine, alternating
+order, and check that all reported digest rows match.

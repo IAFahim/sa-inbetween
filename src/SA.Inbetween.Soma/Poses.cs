@@ -35,6 +35,12 @@ public static class Poses
     public static Result<ModelPose, Fault> ParseModel(ReadOnlySpan<float> values) =>
         Check(values, ModelFloatCount).Select(block => new ModelPose(block));
 
+    internal static Result<Pose, Fault> ParseOwned(float[] values) =>
+        CheckOwned(values, SkeletonFloatCount).Select(block => new Pose(block));
+
+    internal static Result<ModelPose, Fault> ParseOwnedModel(float[] values) =>
+        CheckOwned(values, ModelFloatCount).Select(block => new ModelPose(block));
+
     public static RigidTransform<SomaModel> Joint(Pose pose, SkeletonJoint joint) =>
         Read(pose.Values.Span, joint.Index);
 
@@ -129,6 +135,14 @@ public static class Poses
         var fault = Validate(values, expectedLength);
         return fault.Code == FaultCode.None
             ? Result.Ok<Block<float>, Fault>(Blocks.Copy(values))
+            : Result.Error<Block<float>, Fault>(fault);
+    }
+
+    private static Result<Block<float>, Fault> CheckOwned(float[] values, int expectedLength)
+    {
+        var fault = Validate(values, expectedLength);
+        return fault.Code == FaultCode.None
+            ? Result.Ok<Block<float>, Fault>(new Block<float>(values))
             : Result.Error<Block<float>, Fault>(fault);
     }
 
