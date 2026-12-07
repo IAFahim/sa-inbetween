@@ -17,12 +17,10 @@ namespace SA.Inbetween.Clips.Tests
     {
         const string JumpResult = "Assets/InbetweenDemo/MidAirJump.saclip";
 
-        static bool FakeToolsRun => Application.platform == RuntimePlatform.LinuxEditor || Application.platform == RuntimePlatform.OSXEditor;
-
         [UnityTest]
         public IEnumerator A_hung_step_is_stopped_at_the_step_limit_and_the_First_Bridge_window_says_so()
         {
-            if (!FakeToolsRun) Assert.Ignore("the fake tools are shell scripts");
+            PlaytestTests.RequireFakeTools();
             PlaytestTests.Fresh();
             var pose = PlaytestTests.Pose();
             var limit = InbetweenSettings.StepLimitSeconds;
@@ -35,6 +33,9 @@ namespace SA.Inbetween.Clips.Tests
                 window.Use(recipe);
                 Assert.IsTrue(window.Generate(), window.Message);
                 var begun = EditorApplication.timeSinceStartup;
+                var pid = -1;
+                yield return PlaytestTests.Until(() => (pid = tools.Pid("generate")) > 0 || !RecipeRunner.IsRunning(recipe), 10.0);
+                Assert.Greater(pid, 0, "the hung generator never reported its PID");
                 yield return PlaytestTests.Until(() => !RecipeRunner.IsRunning(recipe), 30.0);
                 var waited = EditorApplication.timeSinceStartup - begun;
                 Assert.IsFalse(RecipeRunner.IsRunning(recipe), "the hung step was never stopped");
@@ -46,7 +47,6 @@ namespace SA.Inbetween.Clips.Tests
                 StringAssert.Contains("Nothing was written", window.Message);
                 Assert.IsNull(recipe.Output);
                 Assert.IsFalse(File.Exists(RecipeRunner.OutputPath(recipe)));
-                var pid = tools.Pid("generate");
                 yield return PlaytestTests.Until(() => !PlaytestTests.Alive(pid), 5.0);
                 Assert.IsFalse(PlaytestTests.Alive(pid), "the generator process was left running");
                 Assert.IsTrue(window.CanGenerate(), "Generate must be pressable again");
@@ -63,7 +63,7 @@ namespace SA.Inbetween.Clips.Tests
         [UnityTest]
         public IEnumerator The_demo_backup_puts_the_finished_result_back_in_one_click()
         {
-            if (!FakeToolsRun) Assert.Ignore("the fake tools are shell scripts");
+            PlaytestTests.RequireFakeTools();
             if (AssetDatabase.IsValidFolder(DemoScene.Folder) || AssetDatabase.IsValidFolder(DemoBackup.GenerationDemoFolder) || Directory.Exists(DemoBackup.Root))
                 Assert.Ignore("this project already has a demo or a demo backup; this test would replace it");
             using var tools = new PlaytestTests.FakeTools(0, 0);

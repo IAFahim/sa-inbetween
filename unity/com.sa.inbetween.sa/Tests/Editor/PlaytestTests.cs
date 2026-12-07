@@ -2,6 +2,9 @@ using System;
 using System.Collections;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using SA.Editor;
 using SA.Inbetween.Clips.Editor;
@@ -17,36 +20,198 @@ namespace SA.Inbetween.Clips.Tests
     {
         internal const string Folder = "Assets/zz_playtest_test";
 
-        static string restoreTools;
+        const string GenerateProgram = @"using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+static class Program
+{
+    static int Main(string[] args)
+    {
+        string folder = AppDomain.CurrentDomain.BaseDirectory;
+        File.WriteAllText(Path.Combine(folder, ""generate.pid""), Process.GetCurrentProcess().Id.ToString());
+        string slow = Path.Combine(folder, ""generate.slow"");
+        if (File.Exists(slow)) Thread.Sleep(int.Parse(File.ReadAllText(slow).Trim()) * 1000);
+        return 0;
+    }
+}
+";
 
-        [TearDown]
-        public void RestoreTools()
+        const string BakeProgram = @"using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+static class Program
+{
+    static int Main(string[] args)
+    {
+        string folder = AppDomain.CurrentDomain.BaseDirectory;
+        if (args.Length > 0 && args[0] == ""pose"") return 3;
+        File.WriteAllText(Path.Combine(folder, ""bake.pid""), Process.GetCurrentProcess().Id.ToString());
+        File.WriteAllText(args[2], ""partial"");
+        string slow = Path.Combine(folder, ""bake.slow"");
+        if (File.Exists(slow)) Thread.Sleep(int.Parse(File.ReadAllText(slow).Trim()) * 1000);
+        File.Copy(Path.Combine(folder, ""valid.saclip""), args[2], true);
+        return 0;
+    }
+}
+";
+
+        internal static string WindowsCompiler => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+
+        internal static void RequireFakeTools()
         {
-            if (restoreTools == null) return;
-            InbetweenSettings.ToolsFolder = restoreTools;
-            restoreTools = null;
-            var root = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Temp", "sa-fake-tools");
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (Application.platform == RuntimePlatform.LinuxEditor || Application.platform == RuntimePlatform.OSXEditor) return;
+            if (Application.platform != RuntimePlatform.WindowsEditor) Assert.Ignore("the fake tools are shell scripts");
+            if (!File.Exists(WindowsCompiler)) Assert.Ignore("on Windows the fake tools are built with " + WindowsCompiler + ", which this machine does not have");
+        }
+
+        static int ReadPid(string file)
+        {
+            try
+            {
+                return File.Exists(file) && int.TryParse(File.ReadAllText(file).Trim(), out var pid) ? pid : -1;
+            }
+            catch (IOException)
+            {
+                return -1;
+            }
+        }
+
+        static void StopLeftover(string file, string executable)
+        {
+            var pid = ReadPid(file);
+            if (pid <= 0) return;
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                var handle = process.SafeHandle;
+                if (handle.IsInvalid || !string.Equals(process.MainModule?.FileName, Path.GetFullPath(executable), StringComparison.OrdinalIgnoreCase)) return;
+                EndProcess(process);
+            }
+            catch (Exception e) when (e is ArgumentException || e is InvalidOperationException || e is System.ComponentModel.Win32Exception)
+            {
+            }
+        }
+
+        static void Remove(string folder)
+        {
+            if (Application.platform == RuntimePlatform.WindowsEditor && Directory.Exists(folder))
+            {
+                StopLeftover(Path.Combine(folder, "generate.pid"), Path.Combine(folder, "sa-inbetween.exe"));
+                StopLeftover(Path.Combine(folder, "bake.pid"), Path.Combine(folder, "sa-soma-bake.exe"));
+            }
+            for (var attempt = 0; Directory.Exists(folder); attempt++)
+            {
+                try
+                {
+                    Directory.Delete(folder, true);
+                }
+                catch (Exception e) when (attempt < 40 && (e is IOException || e is UnauthorizedAccessException))
+                {
+                    System.Threading.Thread.Sleep(100);
+                }
+            }
+        }
+
+        static string CompileWindowsTool(string cache, string name, string source)
+        {
+            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
+            var folder = Path.Combine(cache, key);
+            var program = Path.Combine(folder, name + ".exe");
+            if (File.Exists(program)) return program;
+
+            Directory.CreateDirectory(folder);
+            var code = Path.Combine(folder, name + ".cs");
+            var pending = Path.Combine(folder, name + ".pending.exe");
+            File.WriteAllText(code, source, Encoding.UTF8);
+            try
+            {
+                var info = CompilerStartInfo(WindowsCompiler);
+                info.ArgumentList.Add("/nologo");
+                info.ArgumentList.Add("/optimize+");
+                info.ArgumentList.Add("/target:exe");
+                info.ArgumentList.Add("/out:" + pending);
+                info.ArgumentList.Add(code);
+                RunCompiler(info, name, 30_000);
+                File.Move(pending, program);
+                return program;
+            }
+            finally
+            {
+                File.Delete(pending);
+            }
+        }
+
+        static ProcessStartInfo CompilerStartInfo(string executable) => new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        static void RunCompiler(ProcessStartInfo info, string name, int timeoutMilliseconds)
+        {
+            using var compiler = Process.Start(info);
+            var stdout = compiler.StandardOutput.ReadToEndAsync();
+            var stderr = compiler.StandardError.ReadToEndAsync();
+            if (!compiler.WaitForExit(timeoutMilliseconds))
+            {
+                EndProcess(compiler);
+                Assert.Fail("The compiler timed out while building " + name);
+            }
+
+            var report = CompilerOutput(name, stdout, stderr, 3_000);
+            Assert.AreEqual(0, compiler.ExitCode, "The fake tool " + name + " did not build: " + report);
+        }
+
+        static void EndProcess(Process process)
+        {
+            try
+            {
+                if (!process.HasExited) process.Kill();
+            }
+            catch (InvalidOperationException) when (process.HasExited)
+            {
+            }
+            Assert.IsTrue(process.WaitForExit(3_000), "The process did not exit after being stopped.");
+        }
+
+        static string CompilerOutput(string name, Task<string> stdout, Task<string> stderr, int timeoutMilliseconds)
+        {
+            Assert.IsTrue(Task.WaitAll(new Task[] { stdout, stderr }, timeoutMilliseconds), "Timed out reading compiler output for " + name);
+            return stdout.Result + stderr.Result;
         }
 
         internal sealed class FakeTools : IDisposable
         {
             public readonly string Root;
+            readonly string previousTools;
 
             public FakeTools(int generateSeconds, int bakeSeconds)
             {
                 Root = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Temp", "sa-fake-tools");
-                if (Directory.Exists(Root)) Directory.Delete(Root, true);
+                Remove(Root);
                 Directory.CreateDirectory(Root);
-                Script("sa-inbetween", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho $$ > \"$d/generate.pid\"\nif [ -f \"$d/generate.slow\" ]; then sleep \"$(cat \"$d/generate.slow\")\"; fi\nexit 0\n");
-                Script("sa-soma-bake", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nif [ \"$1\" = pose ]; then exit 3; fi\necho $$ > \"$d/bake.pid\"\nprintf partial > \"$3\"\nif [ -f \"$d/bake.slow\" ]; then sleep \"$(cat \"$d/bake.slow\")\"; fi\ncp \"$d/valid.saclip\" \"$3\"\nexit 0\n");
+                if (Application.platform == RuntimePlatform.WindowsEditor)
+                {
+                    Built("sa-inbetween", GenerateProgram);
+                    Built("sa-soma-bake", BakeProgram);
+                }
+                else
+                {
+                    Script("sa-inbetween", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho $$ > \"$d/generate.pid\"\nif [ -f \"$d/generate.slow\" ]; then sleep \"$(cat \"$d/generate.slow\")\"; fi\nexit 0\n");
+                    Script("sa-soma-bake", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nif [ \"$1\" = pose ]; then exit 3; fi\necho $$ > \"$d/bake.pid\"\nprintf partial > \"$3\"\nif [ -f \"$d/bake.slow\" ]; then sleep \"$(cat \"$d/bake.slow\")\"; fi\ncp \"$d/valid.saclip\" \"$3\"\nexit 0\n");
+                }
                 File.WriteAllBytes(Path.Combine(Root, "mmm_v6_soma_fp32.onnx"), new byte[] { 1 });
                 File.WriteAllBytes(Path.Combine(Root, "humanoid-v1.safamily"), new byte[] { 1 });
                 File.WriteAllBytes(Path.Combine(Root, "soma_rest.pose"), new byte[] { 1 });
                 File.WriteAllBytes(Path.Combine(Root, "valid.saclip"), ValidClip());
                 if (generateSeconds > 0) File.WriteAllText(Path.Combine(Root, "generate.slow"), generateSeconds.ToString());
                 if (bakeSeconds > 0) File.WriteAllText(Path.Combine(Root, "bake.slow"), bakeSeconds.ToString());
-                if (restoreTools == null) restoreTools = InbetweenSettings.ToolsFolder.Contains("sa-fake-tools") ? "" : InbetweenSettings.ToolsFolder;
+                var configuredTools = InbetweenSettings.ToolsFolder;
+                previousTools = configuredTools.Contains("sa-fake-tools") ? "" : configuredTools;
                 InbetweenSettings.ToolsFolder = Root;
             }
 
@@ -58,18 +223,86 @@ namespace SA.Inbetween.Clips.Tests
                 chmod?.WaitForExit();
             }
 
-            public int Pid(string stage)
+            void Built(string name, string source)
             {
-                var file = Path.Combine(Root, stage + ".pid");
-                return File.Exists(file) && int.TryParse(File.ReadAllText(file).Trim(), out var pid) ? pid : -1;
+                var cache = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Temp", "sa-fake-tools-built");
+                File.Copy(CompileWindowsTool(cache, name, source), Path.Combine(Root, name + ".exe"), true);
             }
+
+            public int Pid(string stage) => ReadPid(Path.Combine(Root, stage + ".pid"));
 
             public void Dispose()
             {
-                if (restoreTools != null) InbetweenSettings.ToolsFolder = restoreTools;
-                restoreTools = null;
-                if (Directory.Exists(Root)) Directory.Delete(Root, true);
+                InbetweenSettings.ToolsFolder = previousTools;
+                Remove(Root);
             }
+        }
+
+        [Test, Platform(Include = "Win")]
+        public void Windows_tool_cache_rebuilds_when_its_source_changes()
+        {
+            RequireFakeTools();
+            using var tools = new FakeTools(0, 0);
+            var cache = Path.Combine(tools.Root, "cache");
+            const string name = "versioned-tool";
+            const string source = "static class Program { static int Main() { return 12; } }";
+            var original = CompileWindowsTool(cache, name, source);
+            var changed = CompileWindowsTool(cache, name, source.Replace("12", "42"));
+            Assert.AreNotEqual(original, changed);
+            Assert.AreEqual(original, CompileWindowsTool(cache, name, source));
+            using var process = Process.Start(CompilerStartInfo(changed));
+            Assert.IsTrue(process.WaitForExit(3_000));
+            Assert.AreEqual(42, process.ExitCode);
+        }
+
+        [Test, Platform(Include = "Win")]
+        public void Windows_cleanup_leaves_a_same_named_baker_from_another_directory_running()
+        {
+            RequireFakeTools();
+            using var tools = new FakeTools(0, 0);
+            var tool = Path.Combine(tools.Root, "sa-soma-bake.exe");
+            var otherFolder = Path.Combine(tools.Root, "other");
+            Directory.CreateDirectory(otherFolder);
+            var otherTool = Path.Combine(otherFolder, Path.GetFileName(tool));
+            File.Copy(tool, otherTool);
+            File.WriteAllText(Path.Combine(otherFolder, "bake.slow"), "30");
+            var info = CompilerStartInfo(otherTool);
+            info.ArgumentList.Add("bake");
+            info.ArgumentList.Add("unused");
+            info.ArgumentList.Add(Path.Combine(otherFolder, "partial"));
+            using var process = Process.Start(info);
+            try
+            {
+                Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => ReadPid(Path.Combine(otherFolder, "bake.pid")) == process.Id, 5_000));
+                var pidFile = Path.Combine(tools.Root, "bake.pid");
+                File.WriteAllText(pidFile, process.Id.ToString());
+                StopLeftover(pidFile, tool);
+                Assert.IsFalse(process.HasExited);
+                StopLeftover(pidFile, otherTool);
+                Assert.IsTrue(process.HasExited);
+            }
+            finally
+            {
+                EndProcess(process);
+            }
+        }
+
+        [Test, Platform(Include = "Win")]
+        public void Windows_compiler_wait_times_out_when_the_process_does_not_exit()
+        {
+            RequireFakeTools();
+            using var tools = new FakeTools(60, 0);
+            var info = CompilerStartInfo(Path.Combine(tools.Root, "sa-inbetween.exe"));
+            var error = Assert.Throws<AssertionException>(() => RunCompiler(info, "hung compiler", 250));
+            StringAssert.Contains("compiler timed out", error.Message);
+        }
+
+        [Test]
+        public void Compiler_output_wait_times_out_when_a_stream_does_not_close()
+        {
+            var pending = new TaskCompletionSource<string>();
+            var error = Assert.Throws<AssertionException>(() => CompilerOutput("held open", Task.FromResult(""), pending.Task, 0));
+            StringAssert.Contains("Timed out reading compiler output", error.Message);
         }
 
         internal static byte[] ValidClip()
@@ -105,6 +338,19 @@ namespace SA.Inbetween.Clips.Tests
 
         internal static bool Alive(int pid)
         {
+            if (Application.platform == RuntimePlatform.WindowsEditor)
+            {
+                if (pid <= 0) return false;
+                try
+                {
+                    using var process = Process.GetProcessById(pid);
+                    return !process.HasExited;
+                }
+                catch (Exception e) when (e is ArgumentException || e is InvalidOperationException || e is System.ComponentModel.Win32Exception)
+                {
+                    return false;
+                }
+            }
             try
             {
                 return pid > 0 && Directory.Exists("/proc/" + pid) && !File.ReadAllText("/proc/" + pid + "/stat").Contains(") Z ");
@@ -324,7 +570,7 @@ namespace SA.Inbetween.Clips.Tests
         [UnityTest]
         public IEnumerator Generate_bakes_outside_Assets_and_one_undo_takes_it_back()
         {
-            if (Application.platform != RuntimePlatform.LinuxEditor && Application.platform != RuntimePlatform.OSXEditor) Assert.Ignore("the fake tools are shell scripts");
+            RequireFakeTools();
             Fresh();
             var pose = Pose();
             using var tools = new FakeTools(0, 3);
@@ -374,7 +620,7 @@ namespace SA.Inbetween.Clips.Tests
         [UnityTest]
         public IEnumerator Cancel_stops_the_tool_and_leaves_nothing_in_Assets()
         {
-            if (Application.platform != RuntimePlatform.LinuxEditor && Application.platform != RuntimePlatform.OSXEditor) Assert.Ignore("the fake tools are shell scripts");
+            RequireFakeTools();
             Fresh();
             var pose = Pose();
             using var tools = new FakeTools(0, 30);
@@ -403,7 +649,7 @@ namespace SA.Inbetween.Clips.Tests
         [UnityTest]
         public IEnumerator A_script_reload_while_generating_stops_the_tool_and_says_so_afterwards()
         {
-            if (Application.platform != RuntimePlatform.LinuxEditor && Application.platform != RuntimePlatform.OSXEditor) Assert.Ignore("the fake tools are shell scripts");
+            RequireFakeTools();
             Fresh();
             var pose = Pose();
             using var tools = new FakeTools(30, 0);

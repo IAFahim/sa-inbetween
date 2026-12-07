@@ -1,4 +1,3 @@
-using Unity.Collections;
 using Unity.Entities;
 using UnityEngine;
 
@@ -21,18 +20,20 @@ namespace SA.Inbetween.Clips
 
         public bool Loop = true;
         public bool PlayOnStart = true;
+        [Tooltip("Name of the character this player drives: the object that has Shared Family Authoring. Leave empty when the scene has one SA character.")]
+        public string Character = "";
         public string Status = "Waiting for the character...";
 
         World world;
         Entity entity;
-        int clipIndex = -1;
+        SaClipHandle clip;
         int piece = -1;
         float elapsed;
         bool wanted;
 
         public int Piece => piece;
 
-        public bool IsPlaying => clipIndex >= 0;
+        public bool IsPlaying => clip.IsValid && world != null && world.IsCreated && SaClipRuntime.IsAttached(world.EntityManager, entity, clip);
 
         void OnEnable() => wanted = PlayOnStart;
 
@@ -51,15 +52,21 @@ namespace SA.Inbetween.Clips
 
         void Detach()
         {
-            if (clipIndex >= 0 && world != null && world.IsCreated)
-                SaClipRuntime.Detach(world.EntityManager, entity, clipIndex);
-            clipIndex = -1;
+            if (clip.IsValid && world != null && world.IsCreated)
+                SaClipRuntime.Detach(world.EntityManager, entity, clip);
+            clip = default;
         }
 
         void Update()
         {
-            if (clipIndex >= 0)
+            if (clip.IsValid)
             {
+                if (!IsPlaying)
+                {
+                    Stop();
+                    Status = SaClipRuntime.PlaybackUnavailable;
+                    return;
+                }
                 if (Playback != ChainPlayback.PieceByPiece) return;
                 elapsed += Time.deltaTime;
                 if (elapsed < Chain.Pieces[piece].Duration) return;
@@ -91,17 +98,14 @@ namespace SA.Inbetween.Clips
             }
 
             var manager = active.EntityManager;
-            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<SharedClipAsset>(), ComponentType.ReadOnly<SharedContribution>());
-            var count = query.CalculateEntityCount();
-            if (count != 1)
+            if (!SaCharacterPick.TryFind(manager, Character, out var found, out var waiting))
             {
-                Status = count == 0 ? "Waiting for the character..." : "Found " + count + " shared-family characters; this player needs exactly one";
+                Status = waiting;
                 return;
             }
 
-            using var entities = query.ToEntityArray(Allocator.Temp);
             world = active;
-            entity = entities[0];
+            entity = found;
             wanted = false;
             Attach(0, 0f);
         }
@@ -109,20 +113,20 @@ namespace SA.Inbetween.Clips
         void Attach(int index, float carry)
         {
             var whole = Playback == ChainPlayback.Whole;
-            var clip = whole ? Chain.Whole : Chain.Pieces[index].Clip;
-            if (clip == null || clip.Bytes.Length == 0)
+            var asset = whole ? Chain.Whole : Chain.Pieces[index].Clip;
+            if (asset == null || asset.Bytes.Length == 0)
             {
                 Status = "Piece " + index + " has no clip; bake the chain again";
                 return;
             }
 
-            if (!SaClipRuntime.TryAttach(world.EntityManager, entity, clip.Bytes, whole && Loop, index == 0, out clipIndex, out var error))
+            if (!SaClipRuntime.TryAttach(world.EntityManager, entity, asset.Bytes, whole && Loop, index == 0, out clip, out var error))
             {
                 Status = error;
                 return;
             }
 
-            if (!whole && Chain.Pieces[index].Speed > 0f) SaClipRuntime.SetSpeed(world.EntityManager, entity, clipIndex, Chain.Pieces[index].Speed);
+            if (!whole && Chain.Pieces[index].Speed > 0f) SaClipRuntime.SetSpeed(world.EntityManager, entity, clip, Chain.Pieces[index].Speed);
             piece = index;
             elapsed = whole ? 0f : Mathf.Max(0f, carry);
             Status = "Playing " + (whole ? Chain.name : Chain.Pieces[index].Name);

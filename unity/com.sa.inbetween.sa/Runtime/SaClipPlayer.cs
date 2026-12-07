@@ -1,4 +1,3 @@
-using Unity.Collections;
 using Unity.Entities;
 using UnityEngine;
 
@@ -12,14 +11,16 @@ namespace SA.Inbetween.Clips
         public bool PlayOnStart = true;
         [Tooltip("Start the clip on its own first frame instead of blending in from whatever the character was doing.")]
         public bool StartExactly = true;
+        [Tooltip("Name of the character this player drives: the object that has Shared Family Authoring. Leave empty when the scene has one SA character.")]
+        public string Character = "";
         public string Status = "Waiting for the character...";
 
         World world;
         Entity entity;
-        int clipIndex = -1;
+        SaClipHandle clip;
         bool wanted;
 
-        public bool IsPlaying => clipIndex >= 0;
+        public bool IsPlaying => clip.IsValid && world != null && world.IsCreated && SaClipRuntime.IsAttached(world.EntityManager, entity, clip);
 
         bool previousRunInBackground;
 
@@ -43,7 +44,7 @@ namespace SA.Inbetween.Clips
 #if UNITY_EDITOR
         void LateUpdate()
         {
-            if (clipIndex < 0)
+            if (!clip.IsValid)
                 return;
             UnityEditor.EditorApplication.QueuePlayerLoopUpdate();
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
@@ -55,24 +56,21 @@ namespace SA.Inbetween.Clips
             wanted = true;
         }
 
-        void Hold()
+        void Hold(EntityManager manager)
         {
-            if (world == null || !world.IsCreated || !world.EntityManager.Exists(entity) || !world.EntityManager.HasBuffer<SharedContribution>(entity))
-                return;
-            var manager = world.EntityManager;
             manager.CompleteAllTrackedJobs();
             var contributions = manager.GetBuffer<SharedContribution>(entity);
             for (var i = 0; i < contributions.Length; i++)
-                if (contributions[i].Clip == clipIndex && contributions[i].Weight >= 1f)
+                if (contributions[i].Clip == clip.Slot && contributions[i].Weight >= 1f)
                     return;
-            SharedFamilyControl.PlaySingle(ref contributions, clipIndex);
+            SharedFamilyControl.PlaySingle(ref contributions, clip.Slot);
         }
 
         public void Stop()
         {
-            if (clipIndex >= 0 && world != null && world.IsCreated)
-                SaClipRuntime.Detach(world.EntityManager, entity, clipIndex);
-            clipIndex = -1;
+            if (clip.IsValid && world != null && world.IsCreated)
+                SaClipRuntime.Detach(world.EntityManager, entity, clip);
+            clip = default;
             world = null;
             wanted = false;
             Status = "Stopped";
@@ -80,9 +78,15 @@ namespace SA.Inbetween.Clips
 
         void Update()
         {
-            if (clipIndex >= 0)
+            if (clip.IsValid)
             {
-                Hold();
+                if (IsPlaying)
+                    Hold(world.EntityManager);
+                else
+                {
+                    Stop();
+                    Status = SaClipRuntime.PlaybackUnavailable;
+                }
                 return;
             }
 
@@ -102,16 +106,13 @@ namespace SA.Inbetween.Clips
             }
 
             var manager = active.EntityManager;
-            using var query = manager.CreateEntityQuery(ComponentType.ReadOnly<SharedClipAsset>(), ComponentType.ReadOnly<SharedContribution>());
-            var count = query.CalculateEntityCount();
-            if (count != 1)
+            if (!SaCharacterPick.TryFind(manager, Character, out var found, out var waiting))
             {
-                Status = count == 0 ? "Waiting for the character..." : "Found " + count + " shared-family characters; this player needs exactly one";
+                Status = waiting;
                 return;
             }
 
-            using var entities = query.ToEntityArray(Allocator.Temp);
-            if (!SaClipRuntime.TryAttach(manager, entities[0], Clip.Bytes, Loop, StartExactly, out clipIndex, out var error))
+            if (!SaClipRuntime.TryAttach(manager, found, Clip.Bytes, Loop, StartExactly, out clip, out var error))
             {
                 Status = error;
                 wanted = false;
@@ -119,7 +120,7 @@ namespace SA.Inbetween.Clips
             }
 
             world = active;
-            entity = entities[0];
+            entity = found;
             Status = "Playing " + Clip.name;
             wanted = false;
         }
