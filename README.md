@@ -106,3 +106,32 @@ Golden-based tests skip unless NVIDIA's evaluation-only recordings are placed in
 Apache-2.0 for the code in this repository. The MotionBricks weights are NVIDIA's, under the NVIDIA Open Model Agreement, and are not included. NVIDIA's sample motions and test recordings are evaluation-only and are never committed here. See `NOTICE`.
 
 What is finished, what is not, and what still needs review: `docs/status.md`. Showing it to someone: `docs/investor-demo.md` (a 10-minute script with fallbacks). Playtest readiness, versions and known limits: `docs/playtest.md`, `docs/compatibility.md`, `docs/known-limitations.md`.
+
+### Benchmark pose reconstruction and ONNX tensor marshalling
+
+```sh
+dotnet run -c Release --project tools/SA.Inbetween.Benchmarks
+```
+
+Requires the pinned .NET SDK and NuGet dependencies, but no model file. The benchmark
+checks bitwise output parity, warms both paths, and measures median nanoseconds and
+managed bytes allocated per operation in nine alternating rounds. It compares the
+old and current sidecar reconstruction for one frame, the largest ONNX input tensor
+(1 × 8 × 267), and the dense motion output (1 × 64 × 366). These are CPU boundary
+operations, not end-to-end clip generation time, peak process memory, or model inference.
+
+### Benchmark `.saib` and sidecar serialization
+
+```sh
+dotnet run -c Release --project tools/SA.Inbetween.CodecBenchmarks
+```
+
+The harness builds deterministic 18- and 58-frame clips and a 58-frame sidecar
+response. It verifies round trips, prints SHA-256 digests for byte parity, and
+reports median nanoseconds and allocated managed bytes per read or write. It
+uses in-memory buffers, not disk, sockets, or model inference.
+
+To compare an earlier checkout with this code, build the same harness twice:
+once normally and once with `-p:LibraryRoot=/absolute/path/to/earlier/checkout`.
+Use separate `-o` directories. Run the two DLLs on the same machine, alternating
+order, and check that all reported digest rows match.

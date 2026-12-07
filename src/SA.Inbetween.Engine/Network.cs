@@ -98,13 +98,13 @@ public static class EngineEncoder
         EngineKernels.Encode(contextToken, targetToken, Xform.Identity, config.HeadingAlignmentX, config.HeadingAlignmentZ, world, globalRoot, localRoot, localPoses);
         EngineKernels.Conditions(target.PosesToUse, EngineInputs.AllowedBits(config, target), hasGlobal, hasLocalRoot, hasLocalPoses, allowed);
         return Result.Ok<NetworkInputs, Fault>(new NetworkInputs(
-            Blocks.Of(globalRoot),
-            Blocks.Of(hasGlobal),
-            Blocks.Of(localRoot),
-            Blocks.Of(hasLocalRoot),
-            Blocks.Of(localPoses),
-            Blocks.Of(hasLocalPoses),
-            Blocks.Of(allowed)));
+            new Block<float>(globalRoot),
+            new Block<int>(hasGlobal),
+            new Block<float>(localRoot),
+            new Block<int>(hasLocalRoot),
+            new Block<float>(localPoses),
+            new Block<int>(hasLocalPoses),
+            new Block<int>(allowed)));
     }
 }
 
@@ -166,7 +166,7 @@ public static class EngineDecoder
             feet[f] = new FootContacts(contacts[c], contacts[c + 1], contacts[c + 2], contacts[c + 3]);
         }
 
-        return GenerationResults.Parse(Blocks.Of(poses), Blocks.Of(feet), new Timing(tokens, 0f, 0f));
+        return GenerationResults.Parse(new Block<Pose>(poses), new Block<FootContacts>(feet), new Timing(tokens, 0f, 0f));
     }
 
     public static Block<Pose> NextContext(GenerationResult result)

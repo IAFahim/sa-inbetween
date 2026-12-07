@@ -111,7 +111,7 @@ public sealed class SidecarGenerator : IMotionGenerator, IDisposable
             }
 
             keep = current;
-            return Result.Ok<Block<GenerationResult>, Fault>(Blocks.Of(results));
+            return Result.Ok<Block<GenerationResult>, Fault>(new Block<GenerationResult>(results));
         }
         catch (OperationCanceledException)
         {
@@ -232,10 +232,10 @@ public sealed class SidecarGenerator : IMotionGenerator, IDisposable
             (ushort)target.TransitionEarlyByFrames,
             (byte)target.TokenCountOverride,
             (ushort)target.IkPinMask,
-            Blocks.Of(wirePoses));
+            new Block<ModelPose>(wirePoses));
         return new Generate(
             wireConfig,
-            Blocks.Of(wireContext),
+            new Block<ModelPose>(wireContext),
             Blocks.Of(wireTarget),
             ChainMode.Single);
     }
@@ -249,17 +249,7 @@ public sealed class SidecarGenerator : IMotionGenerator, IDisposable
         for (var i = 0; i < frames.Length; i++)
         {
             var frame = frames[i];
-            var values = Poses.WithModelPose(reference, frame.Pose).Values.Span.ToArray();
-            var translation = frame.RootWorld.Translation;
-            var rotation = frame.RootWorld.Rotation;
-            values[0] = translation.X;
-            values[1] = translation.Y;
-            values[2] = translation.Z;
-            values[3] = rotation.X;
-            values[4] = rotation.Y;
-            values[5] = rotation.Z;
-            values[6] = rotation.W;
-            var parsed = Poses.Parse(values);
+            var parsed = Poses.WithModelPoseAndRoot(reference, frame.Pose, frame.RootWorld);
             if (parsed.TryGetFault(out var parseFault))
             {
                 return Result.Error<GenerationResult, Fault>(parseFault);
@@ -271,8 +261,8 @@ public sealed class SidecarGenerator : IMotionGenerator, IDisposable
         }
 
         return GenerationResults.Parse(
-            Blocks.Of(poses),
-            Blocks.Of(contacts),
+            new Block<Pose>(poses),
+            new Block<FootContacts>(contacts),
             new Timing(wire.TokensChosen, wire.GenerationMilliseconds, wire.TotalMilliseconds));
     }
 
@@ -418,7 +408,7 @@ public sealed class PortedGenerator : IMotionGenerator
                 context = EngineDecoder.NextContext(result);
             }
 
-            return Result.Ok<Block<GenerationResult>, Fault>(Blocks.Of(results));
+            return Result.Ok<Block<GenerationResult>, Fault>(new Block<GenerationResult>(results));
         }
         catch (OperationCanceledException)
         {

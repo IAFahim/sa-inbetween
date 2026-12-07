@@ -35,6 +35,12 @@ public static class Poses
     public static Result<ModelPose, Fault> ParseModel(ReadOnlySpan<float> values) =>
         Check(values, ModelFloatCount).Select(block => new ModelPose(block));
 
+    internal static Result<Pose, Fault> ParseOwned(float[] values) =>
+        CheckOwned(values, SkeletonFloatCount).Select(block => new Pose(block));
+
+    internal static Result<ModelPose, Fault> ParseOwnedModel(float[] values) =>
+        CheckOwned(values, ModelFloatCount).Select(block => new ModelPose(block));
+
     public static RigidTransform<SomaModel> Joint(Pose pose, SkeletonJoint joint) =>
         Read(pose.Values.Span, joint.Index);
 
@@ -67,12 +73,48 @@ public static class Poses
         }
 
         var values = reference.Values.Span.ToArray();
-        for (var m = 0; m < SomaJoints.Count; m++)
+        ScatterModelPose(source, values);
+        return new Pose(new Block<float>(values));
+    }
+
+    internal static Result<Pose, Fault> WithModelPoseAndRoot(
+        Pose reference, ModelPose model, RigidTransform<SomaModel> root)
+    {
+        var source = model.Values.Span;
+        if (reference.Values.Length != SkeletonFloatCount || source.Length != ModelFloatCount)
         {
-            source.Slice(m * FloatsPerJoint, FloatsPerJoint).CopyTo(values.AsSpan(SomaJoints.SkeletonIndex(m) * FloatsPerJoint));
+            return Result.Error<Pose, Fault>(Faults.Of(FaultCode.PoseLength, 0, 0));
         }
 
-        return new Pose(new Block<float>(values));
+        Span<float> rootValues = stackalloc float[FloatsPerJoint];
+        var translation = root.Translation;
+        var rotation = root.Rotation;
+        rootValues[0] = translation.X;
+        rootValues[1] = translation.Y;
+        rootValues[2] = translation.Z;
+        rootValues[3] = rotation.X;
+        rootValues[4] = rotation.Y;
+        rootValues[5] = rotation.Z;
+        rootValues[6] = rotation.W;
+        var fault = Validate(rootValues, FloatsPerJoint);
+        if (fault.Code != FaultCode.None)
+        {
+            return Result.Error<Pose, Fault>(fault);
+        }
+
+        var values = reference.Values.Span.ToArray();
+        ScatterModelPose(source, values);
+        rootValues.CopyTo(values);
+        return Result.Ok<Pose, Fault>(new Pose(new Block<float>(values)));
+    }
+
+    private static void ScatterModelPose(ReadOnlySpan<float> source, Span<float> values)
+    {
+        for (var m = 0; m < SomaJoints.Count; m++)
+        {
+            source.Slice(m * FloatsPerJoint, FloatsPerJoint)
+                .CopyTo(values.Slice(SomaJoints.SkeletonIndex(m) * FloatsPerJoint));
+        }
     }
 
     private static RigidTransform<SomaModel> Read(ReadOnlySpan<float> values, int joint)
@@ -90,16 +132,32 @@ public static class Poses
 
     private static Result<Block<float>, Fault> Check(ReadOnlySpan<float> values, int expectedLength)
     {
+        var fault = Validate(values, expectedLength);
+        return fault.Code == FaultCode.None
+            ? Result.Ok<Block<float>, Fault>(Blocks.Copy(values))
+            : Result.Error<Block<float>, Fault>(fault);
+    }
+
+    private static Result<Block<float>, Fault> CheckOwned(float[] values, int expectedLength)
+    {
+        var fault = Validate(values, expectedLength);
+        return fault.Code == FaultCode.None
+            ? Result.Ok<Block<float>, Fault>(new Block<float>(values))
+            : Result.Error<Block<float>, Fault>(fault);
+    }
+
+    private static Fault Validate(ReadOnlySpan<float> values, int expectedLength)
+    {
         if (values.Length != expectedLength)
         {
-            return Result.Error<Block<float>, Fault>(Faults.Of(FaultCode.PoseLength, 0, values.Length));
+            return Faults.Of(FaultCode.PoseLength, 0, values.Length);
         }
 
         for (var i = 0; i < values.Length; i++)
         {
             if (float.IsNaN(values[i]) || float.IsInfinity(values[i]))
             {
-                return Result.Error<Block<float>, Fault>(Faults.Of(FaultCode.PoseValueNotFinite, i, 0));
+                return Faults.Of(FaultCode.PoseValueNotFinite, i, 0);
             }
         }
 
@@ -109,10 +167,10 @@ public static class Poses
             var norm = Math.Sqrt((q[0] * (double)q[0]) + (q[1] * (double)q[1]) + (q[2] * (double)q[2]) + (q[3] * (double)q[3]));
             if (Math.Abs(norm - 1.0) > UnitQuaternionTolerance)
             {
-                return Result.Error<Block<float>, Fault>(Faults.Of(FaultCode.PoseQuaternionNotUnit, joint, 0));
+                return Faults.Of(FaultCode.PoseQuaternionNotUnit, joint, 0);
             }
         }
 
-        return Result.Ok<Block<float>, Fault>(Blocks.Copy(values));
+        return default;
     }
 }

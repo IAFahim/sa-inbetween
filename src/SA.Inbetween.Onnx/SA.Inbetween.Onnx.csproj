@@ -5,5 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="../SA.Inbetween.Engine/SA.Inbetween.Engine.csproj" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.30.0" />
+    <InternalsVisibleTo Include="SA.Inbetween.Onnx.Tests" />
+    <InternalsVisibleTo Include="SA.Inbetween.Benchmarks" />
   </ItemGroup>
 </Project>
