@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Threading.Tasks;
 using SA.Inbetween.Cli;
@@ -103,6 +104,42 @@ public class CliSpec : IDisposable
         Assert.Equal(0, await Program.Main(new[] { "pose", motion, "--frame", "3", "--out", output }));
         Assert.Equal(539 * sizeof(float), new FileInfo(output).Length);
     }
+
+    [Fact]
+    public async Task Pose_extraction_preserves_the_requested_frame_bytes()
+    {
+        var motion = WriteMotion(Limits.MaxFrames);
+        var bytes = File.ReadAllBytes(motion);
+        var frame = Limits.MaxFrames - 1;
+        var poseSize = Poses.SkeletonFloatCount * sizeof(float);
+        var offset = FrameOffset(bytes, frame);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), BitConverter.SingleToInt32Bits(-0f));
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset + 4), BitConverter.SingleToInt32Bits(14.375f));
+        File.WriteAllBytes(motion, bytes);
+
+        var output = Path.Combine(dir, "chosen.pose");
+        Assert.Equal(0, await Program.Main(new[] { "pose", motion, "--frame", frame.ToString(System.Globalization.CultureInfo.InvariantCulture), "--out", output }));
+        Assert.Equal(bytes.AsSpan(offset, poseSize).ToArray(), File.ReadAllBytes(output));
+    }
+
+    [Fact]
+    public async Task Pose_extraction_rejects_an_invalid_unselected_frame()
+    {
+        var motion = WriteMotion(Limits.MaxFrames);
+        var bytes = File.ReadAllBytes(motion);
+        var badFrame = FrameOffset(bytes, Limits.MaxFrames - 1);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(badFrame), BitConverter.SingleToInt32Bits(float.NaN));
+        File.WriteAllBytes(motion, bytes);
+
+        var output = Path.Combine(dir, "invalid.pose");
+        Assert.Equal(1, await Program.Main(new[] { "pose", motion, "--frame", "0", "--out", output }));
+        Assert.False(File.Exists(output));
+    }
+
+    private static int FrameOffset(byte[] bytes, int frame) =>
+        MotionFiles.HeaderSize + sizeof(int)
+        + BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(MotionFiles.HeaderSize))
+        + (frame * Poses.SkeletonFloatCount * sizeof(float));
 
     [Fact]
     public async Task Pose_frame_out_of_range_fails()

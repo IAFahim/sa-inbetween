@@ -146,7 +146,7 @@ public static class Poses
             : Result.Error<Block<float>, Fault>(fault);
     }
 
-    private static Fault Validate(ReadOnlySpan<float> values, int expectedLength)
+    internal static Fault Validate(ReadOnlySpan<float> values, int expectedLength)
     {
         if (values.Length != expectedLength)
         {

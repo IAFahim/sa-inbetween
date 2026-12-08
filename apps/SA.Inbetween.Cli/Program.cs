@@ -295,16 +295,7 @@ public static class Program
         if (path.EndsWith(".saib", StringComparison.OrdinalIgnoreCase))
         {
             var frame = isFrameSpec ? int.Parse(spec.AsSpan(colon + 1), NumberStyles.None, CultureInfo.InvariantCulture) : 0;
-            var read = MotionFiles.Read(bytes);
-            if (read.TryGetFault(out var fault))
-            {
-                return Result.Error<Pose, Fault>(fault);
-            }
-
-            read.TryGetValue(out var file);
-            return frame < file.Frames.Length
-                ? Result.Ok<Pose, Fault>(file.Frames.Span[frame])
-                : Result.Error<Pose, Fault>(Faults.Of(FaultCode.TargetPoseCount, 0, frame));
+            return MotionFiles.ReadFrame(bytes, frame);
         }
 
         if (bytes.Length != PoseFloats * sizeof(float))

@@ -110,35 +110,38 @@ public static class MotionFiles
         return Result.Ok<int, Fault>(offset);
     }
 
-    public static Result<MotionFile, Fault> Read(ReadOnlySpan<byte> source)
+    private readonly record struct MotionHeader(
+        Recipe Recipe, Sha256 Hash, int FramesPerSecond, AxisConvention Axes, LengthUnit Units, int FrameCount, int FrameOffset);
+
+    private static Result<MotionHeader, Fault> ReadHeader(ReadOnlySpan<byte> source)
     {
         if (source.Length < HeaderSize)
         {
-            return Fail<MotionFile>(FaultCode.MotionFileTruncated, 0, source.Length);
+            return Fail<MotionHeader>(FaultCode.MotionFileTruncated, 0, source.Length);
         }
 
         var magic = BinaryPrimitives.ReadUInt32LittleEndian(source);
         if (magic != Magic)
         {
-            return Fail<MotionFile>(FaultCode.MotionFileBadMagic, 0, (int)magic);
+            return Fail<MotionHeader>(FaultCode.MotionFileBadMagic, 0, (int)magic);
         }
 
         var version = BinaryPrimitives.ReadUInt16LittleEndian(source.Slice(4));
         if (version != Version)
         {
-            return Fail<MotionFile>(FaultCode.MotionFileUnsupportedVersion, 4, version);
+            return Fail<MotionHeader>(FaultCode.MotionFileUnsupportedVersion, 4, version);
         }
 
         var axes = source[6];
         if (axes > (byte)AxisConvention.SomaModelYUpRightHanded)
         {
-            return Fail<MotionFile>(FaultCode.MotionFileFieldOutOfRange, 6, axes);
+            return Fail<MotionHeader>(FaultCode.MotionFileFieldOutOfRange, 6, axes);
         }
 
         var units = source[7];
         if (units > (byte)LengthUnit.Meters)
         {
-            return Fail<MotionFile>(FaultCode.MotionFileFieldOutOfRange, 7, units);
+            return Fail<MotionHeader>(FaultCode.MotionFileFieldOutOfRange, 7, units);
         }
 
         var fps = BinaryPrimitives.ReadUInt16LittleEndian(source.Slice(8));
@@ -146,26 +149,26 @@ public static class MotionFiles
         var joints = BinaryPrimitives.ReadUInt16LittleEndian(source.Slice(12));
         if (joints != SkeletonJoints.Count)
         {
-            return Fail<MotionFile>(FaultCode.MotionFileFieldOutOfRange, 12, joints);
+            return Fail<MotionHeader>(FaultCode.MotionFileFieldOutOfRange, 12, joints);
         }
 
         if (source.Length < HeaderSize + 4)
         {
-            return Fail<MotionFile>(FaultCode.MotionFileTruncated, 0, source.Length);
+            return Fail<MotionHeader>(FaultCode.MotionFileTruncated, 0, source.Length);
         }
 
         var recipeLength = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(48));
         var total = (long)HeaderSize + 4 + recipeLength + ((long)frameCount * 2200);
         if ((long)source.Length < total)
         {
-            return Fail<MotionFile>(FaultCode.MotionFileTruncated, 0, source.Length);
+            return Fail<MotionHeader>(FaultCode.MotionFileTruncated, 0, source.Length);
         }
 
         var recipeBytes = source.Slice(52, (int)recipeLength);
         var recipe = Recipes.ReadCanonical(recipeBytes);
         if (recipe.TryGetFault(out var recipeFault))
         {
-            return Result.Error<MotionFile, Fault>(recipeFault);
+            return Result.Error<MotionHeader, Fault>(recipeFault);
         }
 
         recipe.TryGetValue(out var parsedRecipe);
@@ -174,10 +177,24 @@ public static class MotionFiles
         var computed = Sha256s.Of(recipeBytes);
         if (!computed.Bytes.Span.SequenceEqual(storedHash.Bytes.Span))
         {
-            return Fail<MotionFile>(FaultCode.RecipeHashMismatch, 16, 0);
+            return Fail<MotionHeader>(FaultCode.RecipeHashMismatch, 16, 0);
         }
 
-        var offset = 52 + (int)recipeLength;
+        return Result.Ok<MotionHeader, Fault>(
+            new MotionHeader(parsedRecipe, storedHash, fps, (AxisConvention)axes, (LengthUnit)units, frameCount, 52 + (int)recipeLength));
+    }
+
+    public static Result<MotionFile, Fault> Read(ReadOnlySpan<byte> source)
+    {
+        var parsed = ReadHeader(source);
+        if (parsed.TryGetFault(out var fault))
+        {
+            return Result.Error<MotionFile, Fault>(fault);
+        }
+
+        parsed.TryGetValue(out var header);
+        var offset = header.FrameOffset;
+        var frameCount = header.FrameCount;
         var frames = new Pose[frameCount];
         for (var i = 0; i < frameCount; i++)
         {
@@ -206,14 +223,48 @@ public static class MotionFiles
         }
 
         return Result.Ok<MotionFile, Fault>(new MotionFile(
-            parsedRecipe,
-            storedHash,
-            fps,
-            (AxisConvention)axes,
-            (LengthUnit)units,
+            header.Recipe,
+            header.Hash,
+            header.FramesPerSecond,
+            header.Axes,
+            header.Units,
             new Block<Pose>(frames),
             new Block<RigidTransform<SomaModel>>(roots),
             new Block<FootContacts>(contacts)));
+    }
+
+    internal static Result<Pose, Fault> ReadFrame(ReadOnlySpan<byte> source, int frameIndex)
+    {
+        var parsed = ReadHeader(source);
+        if (parsed.TryGetFault(out var headerFault))
+        {
+            return Result.Error<Pose, Fault>(headerFault);
+        }
+
+        parsed.TryGetValue(out var header);
+        Span<float> scratch = stackalloc float[Poses.SkeletonFloatCount];
+        Pose selected = default;
+        var offset = header.FrameOffset;
+        for (var i = 0; i < header.FrameCount; i++)
+        {
+            ReadValues(source.Slice(offset), scratch);
+            var poseFault = Poses.Validate(scratch, Poses.SkeletonFloatCount);
+            if (poseFault.Code != FaultCode.None)
+            {
+                return Result.Error<Pose, Fault>(poseFault);
+            }
+
+            if (i == frameIndex)
+            {
+                selected = new Pose(Blocks.Copy<float>(scratch));
+            }
+
+            offset += Poses.SkeletonFloatCount * sizeof(float);
+        }
+
+        return (uint)frameIndex < (uint)header.FrameCount
+            ? Result.Ok<Pose, Fault>(selected)
+            : Fail<Pose>(FaultCode.TargetPoseCount, 0, frameIndex);
     }
 
     private static void WriteTransform(Span<byte> destination, int offset, RigidTransform<SomaModel> transform)

@@ -36,18 +36,22 @@ internal static class PoseBytes
     private static float[] ReadValues(ReadOnlySpan<byte> source, int count)
     {
         var values = new float[count];
+        ReadValues(source, values);
+        return values;
+    }
+
+    internal static void ReadValues(ReadOnlySpan<byte> source, Span<float> values)
+    {
         if (BitConverter.IsLittleEndian)
         {
-            source.Slice(0, count * sizeof(float)).CopyTo(MemoryMarshal.AsBytes(values.AsSpan()));
+            source.Slice(0, values.Length * sizeof(float)).CopyTo(MemoryMarshal.AsBytes(values));
         }
         else
         {
-            for (var i = 0; i < count; i++)
+            for (var i = 0; i < values.Length; i++)
             {
                 values[i] = ReadFloat(source, i * sizeof(float));
             }
         }
-
-        return values;
     }
 }
