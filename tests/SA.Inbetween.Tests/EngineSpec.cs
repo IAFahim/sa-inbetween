@@ -125,6 +125,30 @@ public class EncodeSpec
         Assert.Equal(expected, inputs.AllowedPredNumTokens.Span.ToArray());
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void Partial_target_matches_explicitly_repeated_world_rows(int count)
+    {
+        var sequence = Enumerable.Range(0, 4).Select(i => Fixtures.NumberedPose(3f * i)).ToArray();
+        var target = Fixtures.Target() with { Poses = Blocks.Of(sequence), PosesToUse = count };
+        var raw = Fixtures.Request() with { Targets = Blocks.Of(target) };
+        var context = Blocks.Of(sequence.Reverse().ToArray());
+        var inputs = Ok.Value(EngineEncoder.Encode(Ok.Value(Requests.Parse(raw)), 0, context));
+        var token = Enumerable.Range(0, 4).SelectMany(i => sequence[Math.Min(i, count - 1)].Values.Span.ToArray()).ToArray();
+        var gr = new float[inputs.GlobalRootValues.Length];
+        var lr = new float[inputs.LocalRootValues.Length];
+        var lp = new float[inputs.LocalPoses.Length];
+        EngineKernels.Encode(context.Span.ToArray().SelectMany(p => p.Values.Span.ToArray()).ToArray(),
+            token, Xform.Identity, raw.Config.HeadingAlignmentX, raw.Config.HeadingAlignmentZ,
+            new float[8 * Poses.SkeletonFloatCount], gr, lr, lp);
+        Assert.True(Blocks.BitwiseEqual(Blocks.Of(gr), inputs.GlobalRootValues));
+        Assert.True(Blocks.BitwiseEqual(Blocks.Of(lr), inputs.LocalRootValues));
+        Assert.True(Blocks.BitwiseEqual(Blocks.Of(lp), inputs.LocalPoses));
+    }
+
     [Fact]
     public void Encode_rejects_unknown_target()
     {

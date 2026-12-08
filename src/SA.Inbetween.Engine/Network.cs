@@ -83,11 +83,10 @@ public static class EngineEncoder
 
         var target = request.Request.Targets.Span[targetIndex];
         var config = request.Request.Config;
-        var contextToken = EngineInputs.Flatten(context.Span, EngineKernels.TokenPoses);
-        var targetPoses = EngineInputs.Flatten(target.Poses.Span, target.PosesToUse);
-        var targetToken = new float[EngineKernels.TokenPoses * EngineKernels.PoseFloats];
-        EngineKernels.PadToken(targetPoses, target.PosesToUse, targetToken);
         var world = new float[EngineKernels.Rows * EngineKernels.PoseFloats];
+        var tokenSize = EngineKernels.TokenPoses * EngineKernels.PoseFloats;
+        EngineKernels.WorldToken(context.Span, world.AsSpan(0, tokenSize));
+        EngineKernels.WorldToken(target.Poses.Span.Slice(0, target.PosesToUse), world.AsSpan(tokenSize));
         var globalRoot = new float[NetworkShapes.Frames * NetworkShapes.GlobalRootWidth];
         var localRoot = new float[NetworkShapes.Frames * NetworkShapes.LocalRootWidth];
         var localPoses = new float[NetworkShapes.Frames * NetworkShapes.LocalPoseWidth];
@@ -95,7 +94,7 @@ public static class EngineEncoder
         var hasLocalRoot = new int[NetworkShapes.Frames];
         var hasLocalPoses = new int[NetworkShapes.Frames];
         var allowed = new int[NetworkShapes.TokenSlots];
-        EngineKernels.Encode(contextToken, targetToken, Xform.Identity, config.HeadingAlignmentX, config.HeadingAlignmentZ, world, globalRoot, localRoot, localPoses);
+        EngineKernels.EncodeWorld(world, config.HeadingAlignmentX, config.HeadingAlignmentZ, globalRoot, localRoot, localPoses);
         EngineKernels.Conditions(target.PosesToUse, EngineInputs.AllowedBits(config, target), hasGlobal, hasLocalRoot, hasLocalPoses, allowed);
         return Result.Ok<NetworkInputs, Fault>(new NetworkInputs(
             new Block<float>(globalRoot),
@@ -218,16 +217,5 @@ internal static class EngineInputs
         }
 
         return bits;
-    }
-
-    public static float[] Flatten(ReadOnlySpan<Pose> poses, int count)
-    {
-        var values = new float[count * EngineKernels.PoseFloats];
-        for (var i = 0; i < count; i++)
-        {
-            poses[i].Values.Span.CopyTo(values.AsSpan(i * EngineKernels.PoseFloats));
-        }
-
-        return values;
     }
 }
