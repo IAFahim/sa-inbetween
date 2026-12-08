@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace SA.Inbetween.Install
 {
@@ -88,6 +90,22 @@ namespace SA.Inbetween.Install
             }
 
             needs.Add(new PackageNeed("com.unity.formats.fbx", FbxVersion));
+            return needs;
+        }
+
+        internal static List<PackageNeed> MissingPackages(string manifest, string ownName, string ownSource)
+        {
+            var needs = Needs(ownName, ownSource);
+            if (string.IsNullOrWhiteSpace(manifest)) return needs;
+            try
+            {
+                if (JObject.Parse(manifest)["dependencies"] is JObject direct)
+                    needs.RemoveAll(n => direct[n.Name] is JValue { Value: string source } && !string.IsNullOrWhiteSpace(source));
+            }
+            catch (JsonReaderException)
+            {
+                return needs;
+            }
             return needs;
         }
 

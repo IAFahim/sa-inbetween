@@ -122,8 +122,9 @@ namespace SA.Inbetween.Install
 
         public static List<PackageNeed> MissingPackages()
         {
-            var text = File.Exists(Manifest) ? File.ReadAllText(Manifest) : "";
-            return InstallPlan.Needs(Own != null ? Own.name : "com.sa.inbetween.install", OwnSource).Where(n => !text.Contains("\"" + n.Name + "\"")).ToList();
+            var path = Manifest;
+            var manifest = File.Exists(path) ? File.ReadAllText(path) : "";
+            return InstallPlan.MissingPackages(manifest, Own != null ? Own.name : "com.sa.inbetween.install", OwnSource);
         }
 
         public static string Platform => InstallPlan.Platform(Application.platform == RuntimePlatform.WindowsEditor, Application.platform == RuntimePlatform.LinuxEditor);

@@ -43,6 +43,27 @@ namespace SA.Inbetween.Install.Tests
             Assert.That(needs[0].Request, Does.StartWith("https://github.com/IAFahim/sa-motion.git?path=packages/com.sa.motion.unity#"));
         }
 
+        [TestCase(null, true, true)]
+        [TestCase("{}", true, true)]
+        [TestCase("{\"testables\":[\"com.sa.inbetween.sa\"],\"scopedRegistries\":[{\"scopes\":[\"com.sa.inbetween.sa.timeline\"]}],\"dependencies\":{}}", true, true)]
+        [TestCase("{\"dependencies\":{\"other\":\"com.sa.inbetween.sa\",\"com.sa.inbetween.sa.timeline.extra\":\"1.0\"}}", true, true)]
+        [TestCase("{\"dependencies\":{\"com.sa.inbetween.sa\":\"file:../sa\"},\"testables\":[\"com.sa.inbetween.sa.timeline\"]}", false, true)]
+        [TestCase("{\"dependencies\":{\"com.sa.inbetween.sa\":\"file:../sa\",\"com.sa.inbetween.sa.timeline\":\"file:../timeline\"}}", false, false)]
+        [TestCase("{\"dependenc\\u0069es\":{\"com.sa.inbetwee\\u006e.sa\":\"file:../sa\",\"com.sa.inbetween.sa.timeline\":\"file:../timeline\"}}", false, false)]
+        [TestCase("{\"dependencies\":{\"com.sa.inbetween.sa\":null,\"com.sa.inbetween.sa.timeline\":42}}", true, true)]
+        [TestCase("{\"dependencies\":{\"com.sa.inbetween.sa\":\"file:../sa\",\"com.sa.inbetween.sa.timeline\":\" \"}}", false, true)]
+        [TestCase("{\"dependencies\":{\"com.sa.inbetween.sa\":\"file:../sa\"", true, true)]
+        public void Only_direct_manifest_dependencies_satisfy_package_requirements(string json, bool missingClips, bool missingTimeline)
+        {
+            const string own = "https://github.com/IAFahim/sa-inbetween.git?path=unity/com.sa.inbetween.install#v0.10.0";
+            var missing = InstallPlan.MissingPackages(json, "com.sa.inbetween.install", own).Select(n => n.Name).ToArray();
+            Assert.That(missing.Contains("com.sa.inbetween.sa"), Is.EqualTo(missingClips));
+            Assert.That(missing.Contains("com.sa.inbetween.sa.timeline"), Is.EqualTo(missingTimeline));
+            Assert.That(missing, Does.Contain("com.sa.motion.unity"));
+            Assert.That(missing, Does.Contain("com.sa.unity"));
+            Assert.That(missing, Does.Contain("com.unity.formats.fbx"));
+        }
+
         [Test]
         public void The_tools_archive_and_its_hash_are_named_like_the_release()
         {
