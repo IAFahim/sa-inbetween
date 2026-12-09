@@ -189,6 +189,27 @@ internal static class EngineKernels
             ForwardKinematics(targetToken.Slice(r * PoseFloats, PoseFloats), runtimeToModel, world8.Slice((r + TokenPoses) * PoseFloats, PoseFloats));
         }
 
+        return EncodeWorld(world8, headingX, headingZ, globalRoot, localRoot, localPoses);
+    }
+
+    public static void WorldToken(ReadOnlySpan<Pose> poses, Span<float> world)
+    {
+        for (var r = 0; r < poses.Length; r++)
+        {
+            ForwardKinematics(poses[r].Values.Span, Xform.Identity, world.Slice(r * PoseFloats, PoseFloats));
+        }
+
+        var last = world.Slice((poses.Length - 1) * PoseFloats, PoseFloats);
+        for (var r = poses.Length; r < TokenPoses; r++)
+        {
+            last.CopyTo(world.Slice(r * PoseFloats, PoseFloats));
+        }
+    }
+
+    public static Xform EncodeWorld(
+        ReadOnlySpan<float> world8, double headingX, double headingZ,
+        Span<float> globalRoot, Span<float> localRoot, Span<float> localPoses)
+    {
         var alignment = Alignment(world8.Slice((TokenPoses - 1) * PoseFloats, PoseFloats), headingX, headingZ);
         EncodeRows(world8, alignment, globalRoot, localRoot, localPoses);
         return alignment;
