@@ -2,5 +2,6 @@
   <ItemGroup>
     <ProjectReference Include="../SA.Inbetween.Soma/SA.Inbetween.Soma.csproj" />
     <InternalsVisibleTo Include="SA.Inbetween.Tests" />
+    <InternalsVisibleTo Include="sa-inbetween" />
   </ItemGroup>
 </Project>
