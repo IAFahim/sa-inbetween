@@ -1,6 +1,8 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Threading.Tasks;
 using SA.Inbetween.Cli;
 using SA.Inbetween.Contract;
@@ -134,6 +136,62 @@ public class CliSpec : IDisposable
         var output = Path.Combine(dir, "invalid.pose");
         Assert.Equal(1, await Program.Main(new[] { "pose", motion, "--frame", "0", "--out", output }));
         Assert.False(File.Exists(output));
+    }
+
+    private static Func<List<string>, int, Result<Pose[], Fault>> ContextLoader() =>
+        typeof(Program).GetMethod("LoadContext", BindingFlags.NonPublic | BindingFlags.Static)!
+            .CreateDelegate<Func<List<string>, int, Result<Pose[], Fault>>>();
+
+    [Fact]
+    public void Motion_context_preserves_exact_poses_and_allocates_only_for_the_selected_window()
+    {
+        var path = WriteMotion(Limits.MaxFrames);
+        var bytes = File.ReadAllBytes(path);
+        for (var i = 0; i < Limits.MaxFrames; i++)
+        {
+            var offset = FrameOffset(bytes, i);
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), int.MinValue);
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset + 4), BitConverter.SingleToInt32Bits(i + 0.375f));
+        }
+
+        File.WriteAllBytes(path, bytes);
+        Assert.True(MotionFiles.Read(bytes).TryGetValue(out var entire));
+        var load = ContextLoader();
+        var args = new List<string> { path };
+        foreach (var end in new[] { 3, 9, Limits.MaxFrames - 1, -1, int.MinValue })
+        {
+            Assert.True(load(args, end).TryGetValue(out var selected));
+            Assert.Equal(4, selected.Length);
+            var last = end < 0 ? Limits.MaxFrames - 1 : end;
+            for (var i = 0; i < 4; i++)
+            {
+                Assert.True(Blocks.BitwiseEqual(entire.Frames.Span[last - 3 + i].Values, selected[i].Values));
+            }
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = load(args, -1);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(result.TryGetValue(out _));
+        Assert.InRange(allocated, bytes.Length, bytes.Length + (48 * 1024));
+    }
+
+    [Fact]
+    public void Motion_context_reports_unselected_pose_errors_before_index_errors()
+    {
+        var path = WriteMotion(Limits.MaxFrames);
+        var bytes = File.ReadAllBytes(path);
+        var load = ContextLoader();
+        var args = new List<string> { path };
+        Assert.True(load(args, int.MaxValue).TryGetFault(out var badIndex));
+        Assert.Equal(Faults.Of(FaultCode.ContextPoseCount, 0, int.MaxValue), badIndex);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(FrameOffset(bytes, Limits.MaxFrames - 1)), BitConverter.SingleToInt32Bits(float.NaN));
+        File.WriteAllBytes(path, bytes);
+        foreach (var end in new[] { 3, -1, int.MaxValue })
+        {
+            Assert.True(load(args, end).TryGetFault(out var fault));
+            Assert.Equal(Faults.Of(FaultCode.PoseValueNotFinite, 0, 0), fault);
+        }
     }
 
     private static int FrameOffset(byte[] bytes, int frame) =>

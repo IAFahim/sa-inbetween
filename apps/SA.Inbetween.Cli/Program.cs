@@ -250,20 +250,7 @@ public static class Program
     {
         if (args.Count == 1 && args[0].EndsWith(".saib", StringComparison.OrdinalIgnoreCase))
         {
-            var read = MotionFiles.Read(File.ReadAllBytes(args[0]));
-            if (read.TryGetFault(out var fault))
-            {
-                return Result.Error<Pose[], Fault>(fault);
-            }
-
-            read.TryGetValue(out var file);
-            var end = contextEnd < 0 ? file.Frames.Length - 1 : contextEnd;
-            if (end < 3 || end >= file.Frames.Length)
-            {
-                return Result.Error<Pose[], Fault>(Faults.Of(FaultCode.ContextPoseCount, 0, end));
-            }
-
-            return Result.Ok<Pose[], Fault>(new[] { file.Frames.Span[end - 3], file.Frames.Span[end - 2], file.Frames.Span[end - 1], file.Frames.Span[end] });
+            return MotionFiles.ReadContext(File.ReadAllBytes(args[0]), contextEnd);
         }
 
         if (args.Count != 4)
