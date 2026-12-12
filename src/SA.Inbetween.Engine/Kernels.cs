@@ -233,44 +233,57 @@ internal static class EngineKernels
         Span<float> contacts)
     {
         Span<double> global = stackalloc double[SomaSkeleton.ModelJoints * 4];
-        var parents = SomaSkeleton.Parents;
-        var poseToModel = SomaSkeleton.PoseToModel;
         for (var f = 0; f < frames; f++)
         {
-            var row = pred.Slice((Boundary + f) * Features, Features);
+            var row = PredictionRow(pred, f);
             for (var c = 0; c < Contacts; c++)
             {
-                contacts[(f * Contacts) + c] = Math.Min(Math.Max(row[ContactOffset + c], 0f), 1f);
+                contacts[(f * Contacts) + c] = DecodeContact(row[ContactOffset + c]);
             }
 
-            for (var m = 0; m < SomaSkeleton.ModelJoints; m++)
-            {
-                var q = ReadRotation(row, m);
-                global[m * 4] = q.X;
-                global[(m * 4) + 1] = q.Y;
-                global[(m * 4) + 2] = q.Z;
-                global[(m * 4) + 3] = q.W;
-            }
+            DecodePose(row, alignment, modelToRuntime, reference, output.Slice(f * PoseFloats, PoseFloats), global);
+        }
+    }
 
-            var pose = output.Slice(f * PoseFloats, PoseFloats);
-            var hips = new Xform(new Vec(row[0], row[1], row[2]), Global(global, 0));
-            RotationMath.Write(pose, 0, RotationMath.TMul(modelToRuntime, RotationMath.TMul(alignment, hips)));
-            for (var j = 1; j < SomaSkeleton.Joints; j++)
-            {
-                var m = poseToModel[j];
-                var bind = RotationMath.Read(reference, j);
-                RotationMath.Write(
-                    pose,
-                    j,
-                    m < 0 ? bind : new Xform(bind.P, RotationMath.Normalize(RotationMath.Mul(RotationMath.Conj(Global(global, poseToModel[parents[j]])), Global(global, m)))));
-            }
+    public static ReadOnlySpan<float> PredictionRow(ReadOnlySpan<float> pred, int frame) =>
+        pred.Slice((Boundary + frame) * Features, Features);
+
+    public static float DecodeContact(float value) => Math.Min(Math.Max(value, 0f), 1f);
+
+    public static void DecodePose(
+        ReadOnlySpan<float> row, Xform alignment, Xform modelToRuntime, ReadOnlySpan<float> reference, Span<float> pose, Span<double> global)
+    {
+        var parents = SomaSkeleton.Parents;
+        var poseToModel = SomaSkeleton.PoseToModel;
+        for (var m = 0; m < SomaSkeleton.ModelJoints; m++)
+        {
+            var q = ReadRotation(row, m);
+            global[m * 4] = q.X;
+            global[(m * 4) + 1] = q.Y;
+            global[(m * 4) + 2] = q.Z;
+            global[(m * 4) + 3] = q.W;
+        }
+
+        var hips = new Xform(new Vec(row[0], row[1], row[2]), Global(global, 0));
+        RotationMath.Write(pose, 0, RotationMath.TMul(modelToRuntime, RotationMath.TMul(alignment, hips)));
+        for (var j = 1; j < SomaSkeleton.Joints; j++)
+        {
+            var m = poseToModel[j];
+            var bind = RotationMath.Read(reference, j);
+            RotationMath.Write(
+                pose,
+                j,
+                m < 0 ? bind : new Xform(bind.P, RotationMath.Normalize(RotationMath.Mul(RotationMath.Conj(Global(global, poseToModel[parents[j]])), Global(global, m)))));
         }
     }
 
     public static void EndpointDeltas(ReadOnlySpan<float> output, int frames, ReadOnlySpan<float> contextLast, ReadOnlySpan<float> targetFirst, Span<float> start, Span<float> end)
     {
-        var first = output.Slice(0, PoseFloats);
-        var last = output.Slice((frames - 1) * PoseFloats, PoseFloats);
+        EndpointDeltas(output.Slice(0, PoseFloats), output.Slice((frames - 1) * PoseFloats, PoseFloats), contextLast, targetFirst, start, end);
+    }
+
+    public static void EndpointDeltas(ReadOnlySpan<float> first, ReadOnlySpan<float> last, ReadOnlySpan<float> contextLast, ReadOnlySpan<float> targetFirst, Span<float> start, Span<float> end)
+    {
         RotationMath.Write(start, 0, RootDelta(RotationMath.Read(first, 0), RotationMath.Read(contextLast, 0)));
         RotationMath.Write(end, 0, RootDelta(RotationMath.Read(last, 0), RotationMath.Read(targetFirst, 0)));
         for (var j = 1; j < SomaSkeleton.Joints; j++)
@@ -287,22 +300,26 @@ internal static class EngineKernels
             return;
         }
 
-        var startRoot = RotationMath.Read(start, 0);
-        var endRoot = RotationMath.Read(end, 0);
         for (var f = 0; f < frames; f++)
         {
-            var ewf = (float)f / (frames - 1);
-            var swf = 1f - ewf;
-            double ew = ewf, sw = swf;
-            var pose = output.Slice(f * PoseFloats, PoseFloats);
-            var root = RotationMath.Read(pose, 0);
-            var rot = RotationMath.Mul(RotationMath.Mul(root.Q, RotationMath.Slerp(Quat.Identity, startRoot.Q, sw)), RotationMath.Slerp(Quat.Identity, endRoot.Q, ew));
-            RotationMath.Write(pose, 0, new Xform(root.P + (startRoot.P * sw) + (endRoot.P * ew), RotationMath.Normalize(rot)));
-            for (var j = 1; j < SomaSkeleton.Joints; j++)
-            {
-                var c = RotationMath.TMul(RotationMath.Read(pose, j), RotationMath.Blend(Xform.Identity, RotationMath.Read(start, j), sw));
-                RotationMath.Write(pose, j, RotationMath.TMul(c, RotationMath.Blend(Xform.Identity, RotationMath.Read(end, j), ew)));
-            }
+            ApplyEndpointDelta(output.Slice(f * PoseFloats, PoseFloats), f, frames, start, end);
+        }
+    }
+
+    public static void ApplyEndpointDelta(Span<float> pose, int frame, int frames, ReadOnlySpan<float> start, ReadOnlySpan<float> end)
+    {
+        var startRoot = RotationMath.Read(start, 0);
+        var endRoot = RotationMath.Read(end, 0);
+        var ewf = (float)frame / (frames - 1);
+        var swf = 1f - ewf;
+        double ew = ewf, sw = swf;
+        var root = RotationMath.Read(pose, 0);
+        var rot = RotationMath.Mul(RotationMath.Mul(root.Q, RotationMath.Slerp(Quat.Identity, startRoot.Q, sw)), RotationMath.Slerp(Quat.Identity, endRoot.Q, ew));
+        RotationMath.Write(pose, 0, new Xform(root.P + (startRoot.P * sw) + (endRoot.P * ew), RotationMath.Normalize(rot)));
+        for (var j = 1; j < SomaSkeleton.Joints; j++)
+        {
+            var c = RotationMath.TMul(RotationMath.Read(pose, j), RotationMath.Blend(Xform.Identity, RotationMath.Read(start, j), sw));
+            RotationMath.Write(pose, j, RotationMath.TMul(c, RotationMath.Blend(Xform.Identity, RotationMath.Read(end, j), ew)));
         }
     }
 

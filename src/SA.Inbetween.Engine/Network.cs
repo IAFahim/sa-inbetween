@@ -139,30 +139,51 @@ public static class EngineDecoder
         EngineKernels.ForwardKinematics(last, Xform.Identity, world);
         var alignment = EngineKernels.Alignment(world, config.HeadingAlignmentX, config.HeadingAlignmentZ);
         var n = NetworkTensors.FrameCountFor(tokens);
-        var frames = new float[n * EngineKernels.PoseFloats];
-        var contacts = new float[n * EngineKernels.Contacts];
-        EngineKernels.Decode(outputs.PredGlobalMotions.Span, n, alignment, Xform.Identity, last, frames, contacts);
+        var pred = outputs.PredGlobalMotions.Span;
+        Span<double> global = stackalloc double[SomaSkeleton.ModelJoints * 4];
+        Span<float> start = stackalloc float[EngineKernels.PoseFloats];
+        Span<float> end = stackalloc float[EngineKernels.PoseFloats];
+        float[]? first = null;
+        float[]? final = null;
         if (config.CorrectGeneratedDiff)
         {
-            var start = new float[EngineKernels.PoseFloats];
-            var end = new float[EngineKernels.PoseFloats];
-            EngineKernels.EndpointDeltas(frames, n, last, target.Poses.Span[0].Values.Span, start, end);
-            EngineKernels.ApplyEndpointDeltas(frames, n, start, end);
+            first = new float[EngineKernels.PoseFloats];
+            final = new float[EngineKernels.PoseFloats];
+            EngineKernels.DecodePose(EngineKernels.PredictionRow(pred, 0), alignment, Xform.Identity, last, first, global);
+            EngineKernels.DecodePose(EngineKernels.PredictionRow(pred, n - 1), alignment, Xform.Identity, last, final, global);
+            EngineKernels.EndpointDeltas(first, final, last, target.Poses.Span[0].Values.Span, start, end);
         }
 
         var poses = new Pose[n];
         var feet = new FootContacts[n];
         for (var f = 0; f < n; f++)
         {
-            var parsed = Poses.Parse(frames.AsSpan(f * EngineKernels.PoseFloats, EngineKernels.PoseFloats));
+            var row = EngineKernels.PredictionRow(pred, f);
+            var values = f == 0 ? first : f == n - 1 ? final : null;
+            if (values is null)
+            {
+                values = new float[EngineKernels.PoseFloats];
+                EngineKernels.DecodePose(row, alignment, Xform.Identity, last, values, global);
+            }
+
+            if (config.CorrectGeneratedDiff)
+            {
+                EngineKernels.ApplyEndpointDelta(values, f, n, start, end);
+            }
+
+            var parsed = Poses.ParseOwned(values);
             if (parsed.TryGetFault(out var bad))
             {
                 return Result.Error<GenerationResult, Fault>(Faults.Of(FaultCode.FramePoseLength, f, (int)bad.Code));
             }
 
             parsed.TryGetValue(out poses[f]);
-            var c = f * EngineKernels.Contacts;
-            feet[f] = new FootContacts(contacts[c], contacts[c + 1], contacts[c + 2], contacts[c + 3]);
+            var c = EngineKernels.ContactOffset;
+            feet[f] = new FootContacts(
+                EngineKernels.DecodeContact(row[c]),
+                EngineKernels.DecodeContact(row[c + 1]),
+                EngineKernels.DecodeContact(row[c + 2]),
+                EngineKernels.DecodeContact(row[c + 3]));
         }
 
         return GenerationResults.Parse(new Block<Pose>(poses), new Block<FootContacts>(feet), new Timing(tokens, 0f, 0f));
