@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using SA.Inbetween.Soma;
 using static SA.Inbetween.Contract.PoseBytes;
 
@@ -242,29 +243,65 @@ public static class MotionFiles
         }
 
         parsed.TryGetValue(out var header);
-        Span<float> scratch = stackalloc float[Poses.SkeletonFloatCount];
         Pose selected = default;
+        var valid = (uint)frameIndex < (uint)header.FrameCount;
+        var fault = ReadFrameWindow(source, header, valid ? frameIndex : header.FrameCount, MemoryMarshal.CreateSpan(ref selected, 1));
+        if (fault.Code != FaultCode.None)
+        {
+            return Result.Error<Pose, Fault>(fault);
+        }
+
+        return valid
+            ? Result.Ok<Pose, Fault>(selected)
+            : Fail<Pose>(FaultCode.TargetPoseCount, 0, frameIndex);
+    }
+
+    internal static Result<Pose[], Fault> ReadContext(ReadOnlySpan<byte> source, int contextEnd)
+    {
+        var parsed = ReadHeader(source);
+        if (parsed.TryGetFault(out var headerFault))
+        {
+            return Result.Error<Pose[], Fault>(headerFault);
+        }
+
+        parsed.TryGetValue(out var header);
+        var end = contextEnd < 0 ? header.FrameCount - 1 : contextEnd;
+        var valid = end >= 3 && end < header.FrameCount;
+        var selected = valid ? new Pose[4] : Array.Empty<Pose>();
+        var fault = ReadFrameWindow(source, header, valid ? end - 3 : header.FrameCount, selected);
+        if (fault.Code != FaultCode.None)
+        {
+            return Result.Error<Pose[], Fault>(fault);
+        }
+
+        return valid
+            ? Result.Ok<Pose[], Fault>(selected)
+            : Fail<Pose[]>(FaultCode.ContextPoseCount, 0, end);
+    }
+
+    private static Fault ReadFrameWindow(ReadOnlySpan<byte> source, MotionHeader header, int start, Span<Pose> selected)
+    {
+        Span<float> scratch = stackalloc float[Poses.SkeletonFloatCount];
         var offset = header.FrameOffset;
         for (var i = 0; i < header.FrameCount; i++)
         {
             ReadValues(source.Slice(offset), scratch);
-            var poseFault = Poses.Validate(scratch, Poses.SkeletonFloatCount);
-            if (poseFault.Code != FaultCode.None)
+            var fault = Poses.Validate(scratch, Poses.SkeletonFloatCount);
+            if (fault.Code != FaultCode.None)
             {
-                return Result.Error<Pose, Fault>(poseFault);
+                return fault;
             }
 
-            if (i == frameIndex)
+            var slot = i - start;
+            if ((uint)slot < (uint)selected.Length)
             {
-                selected = new Pose(Blocks.Copy<float>(scratch));
+                selected[slot] = new Pose(Blocks.Copy<float>(scratch));
             }
 
             offset += Poses.SkeletonFloatCount * sizeof(float);
         }
 
-        return (uint)frameIndex < (uint)header.FrameCount
-            ? Result.Ok<Pose, Fault>(selected)
-            : Fail<Pose>(FaultCode.TargetPoseCount, 0, frameIndex);
+        return default;
     }
 
     private static void WriteTransform(Span<byte> destination, int offset, RigidTransform<SomaModel> transform)
