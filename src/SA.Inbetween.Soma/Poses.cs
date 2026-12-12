@@ -164,8 +164,9 @@ public static class Poses
         for (var joint = 0; joint < expectedLength / FloatsPerJoint; joint++)
         {
             var q = values.Slice((joint * FloatsPerJoint) + 3, 4);
-            var norm = Math.Sqrt((q[0] * (double)q[0]) + (q[1] * (double)q[1]) + (q[2] * (double)q[2]) + (q[3] * (double)q[3]));
-            if (Math.Abs(norm - 1.0) > UnitQuaternionTolerance)
+            var squaredNorm = (q[0] * (double)q[0]) + (q[1] * (double)q[1]) + (q[2] * (double)q[2]) + (q[3] * (double)q[3]);
+            if (Math.Abs(squaredNorm - 1.0) > UnitQuaternionTolerance &&
+                Math.Abs(Math.Sqrt(squaredNorm) - 1.0) > UnitQuaternionTolerance)
             {
                 return Faults.Of(FaultCode.PoseQuaternionNotUnit, joint, 0);
             }
