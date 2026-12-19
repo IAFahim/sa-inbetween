@@ -65,7 +65,7 @@ public static class Program
               --tokens-max N      allowed tokens, 6..16 (default 14)
               --override N        force a token count (0 = none)
               --no-correct        disable endpoint correction
-              --skip-verify       do not check the model sha256 pin
+              --skip-verify       accepted for compatibility; the model must always match the sha256 pin
         """;
 
     private static int Inspect(Options options)
@@ -181,16 +181,14 @@ public static class Program
 
         parsed.TryGetValue(out var valid);
 
-        var modelHash = options.Flags.Contains("skip-verify") ? default : HashFile(modelPath);
-        if (!options.Flags.Contains("skip-verify") && Sha256s.ToHex(modelHash) != ModelPins.SomaFp32OnnxSha256)
-        {
-            return Fail($"model sha256 {Sha256s.ToHex(modelHash)} does not match the pin {ModelPins.SomaFp32OnnxSha256}; use --skip-verify to override");
-        }
-
         var loadedNetwork = OnnxNetwork.Load(modelPath);
         if (loadedNetwork.TryGetFault(out var loadFault))
         {
-            return Fail($"cannot load model: {loadFault.Code} value {loadFault.Value}");
+            return loadFault == Faults.Of(FaultCode.BackendUnavailable, 0, 1)
+                ? Fail($"model sha256 {Sha256s.ToHex(HashFile(modelPath))} does not match the pin {ModelPins.SomaFp32OnnxSha256}")
+                : loadFault == Faults.Of(FaultCode.BackendUnavailable, 0, 0)
+                    ? Fail($"model file not found: {modelPath}")
+                    : Fail($"cannot load model: {loadFault.Code} value {loadFault.Value}");
         }
 
         loadedNetwork.TryGetValue(out var network);
