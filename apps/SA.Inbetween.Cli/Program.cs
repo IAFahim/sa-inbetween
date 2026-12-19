@@ -204,15 +204,14 @@ public static class Program
             }
 
             generated.TryGetValue(out var results);
-            var merged = Merge(results);
-            if (merged.TryGetFault(out var mergeFault))
+            var recipe = new Recipe(Backend.Ported, Precision.Fp32, Sha256s.ParseHex(ModelPins.SomaFp32OnnxSha256).Unwrap(), raw);
+            var chained = MotionFiles.FromChain(results, recipe);
+            if (chained.TryGetFault(out var chainFault))
             {
-                return Fail($"cannot merge results: {mergeFault.Code} index {mergeFault.Index} value {mergeFault.Value}");
+                return Fail($"cannot merge results: {chainFault.Code} index {chainFault.Index} value {chainFault.Value}");
             }
 
-            merged.TryGetValue(out var whole);
-            var recipe = new Recipe(Backend.Ported, Precision.Fp32, Sha256s.ParseHex(ModelPins.SomaFp32OnnxSha256).Unwrap(), raw);
-            var file = MotionFiles.From(whole, recipe);
+            chained.TryGetValue(out var file);
             var buffer = new byte[MotionFiles.SizeOf(file)];
             var written = MotionFiles.Write(file, buffer);
             if (written.TryGetFault(out var writeFault))
@@ -221,29 +220,9 @@ public static class Program
             }
 
             File.WriteAllBytes(outPath, buffer);
-            Console.Out.WriteLine($"wrote {outPath}: {whole.Frames.Length} frames in {results.Length} segment(s)");
+            Console.Out.WriteLine($"wrote {outPath}: {file.Frames.Length} frames in {results.Length} segment(s)");
             return 0;
         }
-    }
-
-    private static Result<GenerationResult, Fault> Merge(Block<GenerationResult> results)
-    {
-        if (results.Length == 1)
-        {
-            return Result.Ok<GenerationResult, Fault>(results.Span[0]);
-        }
-
-        var frames = new List<Pose>();
-        var contacts = new List<FootContacts>();
-        var tokens = 0;
-        foreach (var r in results.Span)
-        {
-            frames.AddRange(r.Frames.Span.ToArray());
-            contacts.AddRange(r.Contacts.Span.ToArray());
-            tokens += r.Timing.TokensChosen;
-        }
-
-        return GenerationResults.Parse(Blocks.Of(frames.ToArray()), Blocks.Of(contacts.ToArray()), new Timing(tokens, 0f, 0f));
     }
 
     private static Result<Pose[], Fault> LoadContext(List<string> args, int contextEnd)

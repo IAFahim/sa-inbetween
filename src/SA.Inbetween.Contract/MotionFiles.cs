@@ -52,6 +52,62 @@ public static class MotionFiles
             result.Contacts);
     }
 
+    public static Result<MotionFile, Fault> FromChain(Block<GenerationResult> segments, Recipe recipe)
+    {
+        var parts = segments.Span;
+        if (parts.Length == 0)
+        {
+            return Fail<MotionFile>(FaultCode.FrameCountOutOfRange, 0, 0);
+        }
+
+        var total = 0;
+        for (var s = 0; s < parts.Length; s++)
+        {
+            var count = parts[s].Frames.Length;
+            if (count < Limits.MinFrames || parts[s].Contacts.Length != count)
+            {
+                return Fail<MotionFile>(FaultCode.FrameCountOutOfRange, s, count);
+            }
+
+            total += count;
+            if (total > ushort.MaxValue)
+            {
+                return Fail<MotionFile>(FaultCode.FrameCountOutOfRange, s, total);
+            }
+        }
+
+        if (parts.Length == 1)
+        {
+            return Result.Ok<MotionFile, Fault>(From(parts[0], recipe));
+        }
+
+        var frames = new Pose[total];
+        var contacts = new FootContacts[total];
+        var roots = new RigidTransform<SomaModel>[total];
+        var offset = 0;
+        for (var s = 0; s < parts.Length; s++)
+        {
+            parts[s].Frames.Span.CopyTo(frames.AsSpan(offset));
+            parts[s].Contacts.Span.CopyTo(contacts.AsSpan(offset));
+            offset += parts[s].Frames.Length;
+        }
+
+        for (var i = 0; i < total; i++)
+        {
+            roots[i] = Poses.Joint(frames[i], SkeletonJoints.Root);
+        }
+
+        return Result.Ok<MotionFile, Fault>(new MotionFile(
+            recipe,
+            Recipes.Hash(recipe),
+            Limits.FramesPerSecond,
+            AxisConvention.SomaModelYUpRightHanded,
+            LengthUnit.Meters,
+            new Block<Pose>(frames),
+            new Block<RigidTransform<SomaModel>>(roots),
+            new Block<FootContacts>(contacts)));
+    }
+
     public static int SizeOf(MotionFile file) =>
         HeaderSize + 4 + Recipes.CanonicalSize(file.Recipe)
             + (file.Frames.Length * Poses.SkeletonFloatCount * 4)
