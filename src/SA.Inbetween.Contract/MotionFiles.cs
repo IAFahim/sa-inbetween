@@ -66,6 +66,12 @@ public static class MotionFiles
             + (frames.Length * Poses.SkeletonFloatCount * 4)
             + (frames.Length * 7 * 4)
             + (frames.Length * 4 * 4);
+        var shape = CheckShape(file);
+        if (shape.Code != FaultCode.None)
+        {
+            return Result.Error<int, Fault>(shape);
+        }
+
         if (destination.Length < total)
         {
             return Fail<int>(FaultCode.WireBufferTooSmall, 0, total);
@@ -85,6 +91,11 @@ public static class MotionFiles
         if (recipe.TryGetFault(out var recipeFault))
         {
             return Result.Error<int, Fault>(recipeFault);
+        }
+
+        if (!Sha256s.Of(destination.Slice(52, recipeSize)).Bytes.Span.SequenceEqual(file.RecipeHash.Bytes.Span))
+        {
+            return Fail<int>(FaultCode.RecipeHashMismatch, 16, 0);
         }
 
         var offset = 52 + recipeSize;
@@ -109,6 +120,50 @@ public static class MotionFiles
         }
 
         return Result.Ok<int, Fault>(offset);
+    }
+
+    private static Fault CheckShape(MotionFile file)
+    {
+        if ((uint)file.Axes > (uint)AxisConvention.SomaModelYUpRightHanded)
+        {
+            return Faults.Of(FaultCode.MotionFileFieldOutOfRange, 6, (int)file.Axes);
+        }
+
+        if ((uint)file.Units > (uint)LengthUnit.Meters)
+        {
+            return Faults.Of(FaultCode.MotionFileFieldOutOfRange, 7, (int)file.Units);
+        }
+
+        if ((uint)file.FramesPerSecond > ushort.MaxValue)
+        {
+            return Faults.Of(FaultCode.MotionFileFieldOutOfRange, 8, file.FramesPerSecond);
+        }
+
+        var frames = file.Frames.Span;
+        if (frames.Length > ushort.MaxValue)
+        {
+            return Faults.Of(FaultCode.MotionFileFieldOutOfRange, 10, frames.Length);
+        }
+
+        if (file.RootWorld.Length != frames.Length)
+        {
+            return Faults.Of(FaultCode.MotionFileFieldOutOfRange, 10, file.RootWorld.Length);
+        }
+
+        if (file.Contacts.Length != frames.Length)
+        {
+            return Faults.Of(FaultCode.ContactCountMismatch, 0, file.Contacts.Length);
+        }
+
+        for (var i = 0; i < frames.Length; i++)
+        {
+            if (frames[i].Values.Length != Poses.SkeletonFloatCount)
+            {
+                return Faults.Of(FaultCode.FramePoseLength, i, frames[i].Values.Length);
+            }
+        }
+
+        return default;
     }
 
     private readonly record struct MotionHeader(
