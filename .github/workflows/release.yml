@@ -26,8 +26,11 @@ jobs:
       - name: Test
         run: |
           dotnet build SA.Inbetween.sln -c Release -warnaserror
+          dotnet format SA.Inbetween.sln --no-restore --verify-no-changes
+          dotnet test --no-build -c Release --project tests/SA.Inbetween.Architecture.Tests
           dotnet test --no-build -c Release --project tests/SA.Inbetween.Tests
           dotnet test --no-build -c Release --project tests/SA.Inbetween.Cli.Tests
+          dotnet test --no-build -c Release --project tests/SA.Inbetween.Onnx.Tests
       - name: Package
         run: SA_MOTION_DIR="$PWD/sa-motion" build/package-release.sh "${GITHUB_REF_NAME}"
       - name: Publish release

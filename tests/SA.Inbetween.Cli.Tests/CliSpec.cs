@@ -224,4 +224,55 @@ public class CliSpec : IDisposable
         Assert.Equal(1, exit);
         Assert.False(File.Exists(Path.Combine(dir, "o.saib")));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_model_that_does_not_match_the_pin_is_named_with_its_hash_and_no_false_override(bool skipVerify)
+    {
+        var motion = WriteMotion(18);
+        var pose = Path.Combine(dir, "a.pose");
+        Assert.Equal(0, await Program.Main(new[] { "pose", motion, "--frame", "0", "--out", pose }));
+        var model = Path.Combine(dir, "fake.onnx");
+        File.WriteAllBytes(model, new byte[] { 0, 1, 2 });
+        var args = new List<string> { "generate", "--model", model, "--context", pose, "--context", pose, "--context", pose, "--context", pose, "--target", pose, "--out", Path.Combine(dir, "o.saib") };
+        if (skipVerify)
+        {
+            args.Add("--skip-verify");
+        }
+
+        var (exit, error) = await RunCapturingErrors(args.ToArray());
+        Assert.Equal(1, exit);
+        Assert.Contains("model sha256 " + Sha256s.ToHex(Sha256s.Of(new byte[] { 0, 1, 2 })) + " does not match the pin " + ModelPins.SomaFp32OnnxSha256, error, StringComparison.Ordinal);
+        Assert.DoesNotContain("--skip-verify", error, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(dir, "o.saib")));
+    }
+
+    [Fact]
+    public async Task A_missing_model_is_reported_by_path()
+    {
+        var motion = WriteMotion(18);
+        var pose = Path.Combine(dir, "a.pose");
+        Assert.Equal(0, await Program.Main(new[] { "pose", motion, "--frame", "0", "--out", pose }));
+        var model = Path.Combine(dir, "absent.onnx");
+        var (exit, error) = await RunCapturingErrors(new[] { "generate", "--model", model, "--context", pose, "--context", pose, "--context", pose, "--context", pose, "--target", pose, "--out", Path.Combine(dir, "o.saib") });
+        Assert.Equal(1, exit);
+        Assert.Contains("model file not found: " + model, error, StringComparison.Ordinal);
+    }
+
+    private static async Task<(int Exit, string Error)> RunCapturingErrors(string[] args)
+    {
+        var original = Console.Error;
+        using var writer = new StringWriter();
+        Console.SetError(writer);
+        try
+        {
+            var exit = await Program.Main(args);
+            return (exit, writer.ToString());
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+    }
 }
