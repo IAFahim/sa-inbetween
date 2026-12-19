@@ -321,3 +321,77 @@ public class MotionFileSpec
     public void Read_is_total() =>
         Props.Check(Gens.Bytes, bytes => MotionFiles.Read(bytes));
 }
+
+[Trait(Packets.Name, Packets.P04)]
+public class MotionFileChainSpec
+{
+    [Fact]
+    public void One_segment_gives_the_same_file_as_From()
+    {
+        var result = Fixtures.Result(30);
+        var recipe = Fixtures.Recipe();
+        Assert.Equal(MotionFiles.From(result, recipe), Ok.Value(MotionFiles.FromChain(Blocks.Of(result), recipe)));
+    }
+
+    [Fact]
+    public void A_chain_inside_the_single_clip_limit_gives_the_bytes_of_the_old_merge()
+    {
+        var a = Fixtures.Result(20);
+        var b = Fixtures.Result(25);
+        var recipe = Fixtures.Recipe();
+        var merged = Ok.Value(GenerationResults.Parse(
+            Blocks.Of(a.Frames.Span.ToArray().Concat(b.Frames.Span.ToArray()).ToArray()),
+            Blocks.Of(a.Contacts.Span.ToArray().Concat(b.Contacts.Span.ToArray()).ToArray()),
+            default));
+        Assert.Equal(Bytes(MotionFiles.From(merged, recipe)), Bytes(Ok.Value(MotionFiles.FromChain(Blocks.Of(a, b), recipe))));
+    }
+
+    [Fact]
+    public void Four_full_segments_chain_into_one_file_longer_than_one_generation()
+    {
+        var segments = Enumerable.Range(0, Limits.MaxTargets).Select(_ => Fixtures.Result(Limits.MaxFrames)).ToArray();
+        var concatenated = segments.SelectMany(s => s.Frames.Span.ToArray()).ToArray();
+        Assert.Equal(
+            Faults.Of(FaultCode.FrameCountOutOfRange, 0, concatenated.Length),
+            Ok.Fault(GenerationResults.Parse(
+                Blocks.Of(concatenated),
+                Blocks.Of(segments.SelectMany(s => s.Contacts.Span.ToArray()).ToArray()),
+                default)));
+        var file = Ok.Value(MotionFiles.FromChain(Blocks.Of(segments), Fixtures.Recipe()));
+        Assert.Equal(Limits.MaxTargets * Limits.MaxFrames, file.Frames.Length);
+        Assert.Equal(concatenated, file.Frames.Span.ToArray());
+        Assert.Equal(file.Frames.Length, file.Contacts.Length);
+        Assert.Equal(
+            concatenated.Select(f => Poses.Joint(f, SkeletonJoints.Root)),
+            file.RootWorld.Span.ToArray());
+        Assert.Equal(file, Ok.Value(MotionFiles.Read(Bytes(file))));
+    }
+
+    [Fact]
+    public void No_segments_or_an_empty_segment_is_a_fault()
+    {
+        var recipe = Fixtures.Recipe();
+        Assert.Equal(Faults.Of(FaultCode.FrameCountOutOfRange, 0, 0), Ok.Fault(MotionFiles.FromChain(Blocks.Empty<GenerationResult>(), recipe)));
+        Assert.Equal(
+            Faults.Of(FaultCode.FrameCountOutOfRange, 1, 0),
+            Ok.Fault(MotionFiles.FromChain(Blocks.Of(Fixtures.Result(), default(GenerationResult)), recipe)));
+    }
+
+    [Fact]
+    public void More_frames_than_the_header_can_count_is_a_fault()
+    {
+        var segment = Fixtures.Result(Limits.MaxFrames);
+        var count = (ushort.MaxValue / Limits.MaxFrames) + 1;
+        var segments = Enumerable.Repeat(segment, count).ToArray();
+        Assert.Equal(
+            Faults.Of(FaultCode.FrameCountOutOfRange, count - 1, count * Limits.MaxFrames),
+            Ok.Fault(MotionFiles.FromChain(Blocks.Of(segments), Fixtures.Recipe())));
+    }
+
+    private static byte[] Bytes(MotionFile file)
+    {
+        var buffer = new byte[MotionFiles.SizeOf(file)];
+        Assert.Equal(buffer.Length, Ok.Value(MotionFiles.Write(file, buffer)));
+        return buffer;
+    }
+}
