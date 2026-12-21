@@ -27,26 +27,11 @@ namespace SA.Inbetween.Clips.Editor
             new PoseMarker(54, FootFix.Sole),
         };
 
-        static int[] parents;
-        static Pose[] reference;
+        static readonly int[] ParentIndices = SharedFamilyBake.CanonicalParentsArray();
+        static readonly Pose[] ReferencePoses = SharedFamilyBake.CanonicalReferencePoses();
 
-        public static int[] Parents
-        {
-            get
-            {
-                if (parents == null) parents = SharedFamilyBake.CanonicalParentsArray();
-                return parents;
-            }
-        }
-
-        public static Pose[] Reference
-        {
-            get
-            {
-                if (reference == null) reference = SharedFamilyBake.CanonicalReferencePoses();
-                return reference;
-            }
-        }
+        public static int[] Parents => ParentIndices;
+        public static Pose[] Reference => ReferencePoses;
 
         public static AssetId Family
         {

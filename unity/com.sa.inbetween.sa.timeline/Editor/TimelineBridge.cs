@@ -45,6 +45,7 @@ namespace SA.Inbetween.Timeline.Editor
     /// AnimationPlayableAsset clip; the link back to its recipe is the file itself (<c>X.anim</c> or
     /// <c>X_Humanoid.anim</c> next to <c>X.asset</c>), so the timeline holds no custom types.
     /// </summary>
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class TimelineBridge
     {
         public const string FolderSuffix = "_Bridges";

@@ -9,6 +9,7 @@ using UnityEngine;
 
 namespace SA.Inbetween.Clips.Editor
 {
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class InbetweenDiagnostics
     {
         public const string ModelSha256 = "856419dc72aeb14e591eebf4dd0ea05734a2506ddb00bcd39dd6dac2ad60f4fb";

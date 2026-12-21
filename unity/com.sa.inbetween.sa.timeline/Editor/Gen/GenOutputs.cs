@@ -10,6 +10,7 @@ using UnityEngine.Timeline;
 
 namespace SA.Inbetween.Timeline.Editor
 {
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class GenOutputs
     {
         public const string TrackName = "Generated";

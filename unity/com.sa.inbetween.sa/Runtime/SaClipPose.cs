@@ -11,9 +11,13 @@ namespace SA.Inbetween.Clips
         public const int Hips = CanonicalHumanoid.Hips;
         public const int Head = 6;
 
-        static int[] parents;
-        static MotionPose[] reference;
-        static readonly Quaternion[] Rotations = new Quaternion[BoneCount];
+        static readonly int[] Parents = new int[BoneCount];
+        static readonly MotionPose[] ReferencePoses = new MotionPose[BoneCount];
+
+        static SaClipPose()
+        {
+            CanonicalHumanoid.WriteReference(Parents, ReferencePoses);
+        }
 
         readonly SharedClip clip;
         readonly MotionPose[] local = new MotionPose[BoneCount];
@@ -26,22 +30,7 @@ namespace SA.Inbetween.Clips
         public float Duration => (float)clip.Duration;
         public int SampleCount => clip.SampleCount;
 
-        public static int Parent(int bone)
-        {
-            Ensure();
-            return parents[bone];
-        }
-
-        static void Ensure()
-        {
-            if (parents != null)
-                return;
-            var p = new int[BoneCount];
-            var r = new MotionPose[BoneCount];
-            CanonicalHumanoid.WriteReference(p, r);
-            reference = r;
-            parents = p;
-        }
+        public static int Parent(int bone) => Parents[bone];
 
         public static bool TryLoad(byte[] bytes, out SaClipPose pose, out string error)
         {
@@ -53,7 +42,6 @@ namespace SA.Inbetween.Clips
                 return false;
             }
 
-            Ensure();
             var directory = new SacaChunk[SacaContainer.MaxChunks];
             var verify = SacaFile.Verify(bytes, directory, out _, out var header);
             if (verify != AnimationError.None)
@@ -62,7 +50,7 @@ namespace SA.Inbetween.Clips
                 return false;
             }
 
-            var load = SharedClipReader.Load(bytes, header.Family, reference, out var clip);
+            var load = SharedClipReader.Load(bytes, header.Family, ReferencePoses, out var clip);
             if (load != AnimationError.None || clip == null)
             {
                 error = "clip rejected: " + load;
@@ -75,8 +63,7 @@ namespace SA.Inbetween.Clips
 
         public static void Reference(Vector3[] world)
         {
-            Ensure();
-            Solve(reference, Pose.identity, world);
+            Solve(ReferencePoses, Pose.identity, world);
         }
 
         public Pose RootAt(float seconds)
@@ -94,7 +81,7 @@ namespace SA.Inbetween.Clips
 
         public bool Sample(float seconds, Pose root, Vector3[] world)
         {
-            if (clip.Sample(Mathf.Clamp(seconds, 0f, Duration), reference, local) != AnimationError.None)
+            if (clip.Sample(Mathf.Clamp(seconds, 0f, Duration), ReferencePoses, local) != AnimationError.None)
                 return false;
             Solve(local, root, world);
             return true;
@@ -102,10 +89,10 @@ namespace SA.Inbetween.Clips
 
         static void Solve(MotionPose[] poses, Pose root, Vector3[] world)
         {
-            var rotations = Rotations;
+            System.Span<Quaternion> rotations = stackalloc Quaternion[BoneCount];
             for (var i = 0; i < BoneCount; i++)
             {
-                var parent = parents[i];
+                var parent = Parents[i];
                 var position = parent < 0 ? root.position : world[parent];
                 var rotation = parent < 0 ? root.rotation : rotations[parent];
                 world[i] = position + rotation * ToUnity(poses[i].Position);

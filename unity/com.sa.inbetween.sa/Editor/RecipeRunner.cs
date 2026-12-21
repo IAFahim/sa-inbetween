@@ -45,6 +45,7 @@ namespace SA.Inbetween.Clips.Editor
     }
 
     [InitializeOnLoad]
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class RecipeRunner
     {
         public const string GenerateUndoName = "Generate inbetween";
@@ -58,6 +59,7 @@ namespace SA.Inbetween.Clips.Editor
         {
             AssemblyReloadEvents.beforeAssemblyReload -= Interrupt;
             AssemblyReloadEvents.beforeAssemblyReload += Interrupt;
+            EditorApplication.quitting += Interrupt;
             EditorApplication.playModeStateChanged -= HoldPlayMode;
             EditorApplication.playModeStateChanged += HoldPlayMode;
             RestoreInterrupted();
@@ -658,7 +660,7 @@ namespace SA.Inbetween.Clips.Editor
             }
 
             InternalEditorUtility.RepaintAllViews();
-            if (!any && Runs.Count > 0)
+            if (!any)
             {
                 EditorApplication.update -= Tick;
                 hooked = false;

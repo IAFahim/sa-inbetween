@@ -21,7 +21,8 @@ namespace SA.Inbetween.Clips.Editor
         MeshRenderer[] props = Array.Empty<MeshRenderer>();
         int frames;
         float height = 1.8f;
-        static Material faded;
+        readonly SkeletonRenderer ground = new SkeletonRenderer();
+        Material faded;
         MaterialPropertyBlock tint;
         byte[] startBytes;
         byte[] goalBytes;
@@ -47,6 +48,11 @@ namespace SA.Inbetween.Clips.Editor
             Release();
             utility?.Cleanup();
             utility = null;
+            ground.Dispose();
+            if (faded != null) UnityEngine.Object.DestroyImmediate(faded);
+            faded = null;
+            character = null;
+            bytes = null;
         }
 
         void Release()
@@ -131,7 +137,7 @@ namespace SA.Inbetween.Clips.Editor
             mesh.colors32 = colors;
         }
 
-        static Material Faded()
+        Material Faded()
         {
             if (faded != null) return faded;
             faded = new Material(Shader.Find("Hidden/Internal-Colored")) { hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent };
@@ -261,7 +267,7 @@ namespace SA.Inbetween.Clips.Editor
             utility.lights[0].transform.rotation = Quaternion.Euler(40f, Yaw - 30f, 0f);
             utility.lights[1].intensity = 0.7f;
             utility.ambientColor = new Color(0.35f, 0.35f, 0.38f, 1f);
-            SkeletonRenderer.Grid(utility, focus);
+            ground.Grid(utility, focus);
             for (var i = 0; i < skins.Length; i++)
             {
                 var skin = skins[i];

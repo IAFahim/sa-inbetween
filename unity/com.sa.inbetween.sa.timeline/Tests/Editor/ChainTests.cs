@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using SA.Inbetween.Clips;
 using SA.Inbetween.Clips.Editor;
@@ -37,6 +38,26 @@ namespace SA.Inbetween.Timeline.Tests
         }
 
         static List<TimelineClip> Gaps(ChainTrack track) => track.GetClips().Where(c => c.asset is GenerateClip).OrderBy(c => c.start).ToList();
+
+        [Test]
+        public void Already_completed_auto_bakes_do_not_retain_completion_handlers()
+        {
+            var timeline = ScriptableObject.CreateInstance<TimelineAsset>();
+            try
+            {
+                var handlers = typeof(GenBake).GetField(nameof(GenBake.Finished), BindingFlags.Static | BindingFlags.NonPublic);
+                Assert.That(handlers, Is.Not.Null);
+                var before = handlers.GetValue(null);
+                ChainAuto.Watch(new GenBakeRun { Timeline = timeline, Done = true });
+                ChainAuto.Watch(new GenBakeRun { Timeline = timeline, Done = true, Error = "Cancelled" });
+                Assert.That(handlers.GetValue(null), Is.EqualTo(before));
+            }
+            finally
+            {
+                ChainAuto.Forget();
+                UnityEngine.Object.DestroyImmediate(timeline);
+            }
+        }
 
         [Test]
         public void Every_gap_between_two_blocks_gets_an_in_between_that_follows_the_blocks()
