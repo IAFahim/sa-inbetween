@@ -22,6 +22,7 @@ namespace SA.Inbetween.Timeline.Editor
         bool TryRead(TimelineAsset timeline, out GenEnd end, out TimelineAsset next);
     }
 
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class GenPlanner
     {
         static Dictionary<Type, IGenStep> steps;

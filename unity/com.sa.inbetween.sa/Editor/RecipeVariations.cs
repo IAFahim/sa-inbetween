@@ -52,6 +52,7 @@ namespace SA.Inbetween.Clips.Editor
         public bool Done;
     }
 
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class RecipeVariations
     {
         public const int MaxCandidates = 4;

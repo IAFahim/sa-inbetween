@@ -11,6 +11,7 @@ using UnityEngine.Timeline;
 namespace SA.Inbetween.Timeline.Editor
 {
     [InitializeOnLoad]
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class ChainAuto
     {
         public const double Every = 0.5;
@@ -65,18 +66,23 @@ namespace SA.Inbetween.Timeline.Editor
                 return null;
             }
 
+            Watch(run);
+            return run;
+        }
+
+        internal static void Watch(GenBakeRun run)
+        {
             var started = signature;
-            GenBake.Finished += Done;
+            if (run.Done) Done(run);
+            else GenBake.Finished += Done;
 
             void Done(GenBakeRun finished)
             {
                 if (finished != run) return;
                 GenBake.Finished -= Done;
                 if (!finished.Ok) failed = started;
-                signature = ChainSync.Signature(timeline);
+                signature = ChainSync.Signature(run.Timeline);
             }
-
-            return run;
         }
 
         public static void Forget()

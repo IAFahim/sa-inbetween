@@ -84,6 +84,7 @@ namespace SA.Inbetween.Timeline.Editor
         public void Note(string text) => Run.Report.Add(text);
     }
 
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class GenBake
     {
         public const string UndoName = "Bake Generation Timeline";

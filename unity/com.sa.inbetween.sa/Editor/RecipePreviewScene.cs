@@ -116,6 +116,7 @@ namespace SA.Inbetween.Clips.Editor
     }
 
     [InitializeOnLoad]
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class SkeletonSceneDrawer
     {
         static readonly List<SkeletonLayer> Current = new List<SkeletonLayer>();

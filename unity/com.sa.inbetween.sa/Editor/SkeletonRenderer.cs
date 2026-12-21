@@ -13,11 +13,11 @@ namespace SA.Inbetween.Clips.Editor
         const float GridStep = 0.5f;
         const int GridLines = 12;
 
-        static Mesh joint;
-        static Mesh bone;
-        static Mesh grid;
-        static Material solid;
-        static Material faded;
+        Mesh joint;
+        Mesh bone;
+        Mesh grid;
+        Material solid;
+        Material faded;
 
         MaterialPropertyBlock block;
         PreviewRenderUtility utility;
@@ -30,6 +30,13 @@ namespace SA.Inbetween.Clips.Editor
         {
             utility?.Cleanup();
             utility = null;
+            if (joint != null) UnityEngine.Object.DestroyImmediate(joint);
+            if (bone != null) UnityEngine.Object.DestroyImmediate(bone);
+            if (grid != null) UnityEngine.Object.DestroyImmediate(grid);
+            if (solid != null) UnityEngine.Object.DestroyImmediate(solid);
+            if (faded != null) UnityEngine.Object.DestroyImmediate(faded);
+            joint = bone = grid = null;
+            solid = faded = null;
         }
 
         public bool Orbit(Rect rect)
@@ -78,11 +85,10 @@ namespace SA.Inbetween.Clips.Editor
             return utility.EndStaticPreview();
         }
 
-        internal static void Grid(PreviewRenderUtility target, Vector3 focus)
+        internal void Grid(PreviewRenderUtility target, Vector3 focus)
         {
-            Materials();
+            PrepareGrid();
             var origin = new Vector3(Mathf.Round(focus.x / GridStep) * GridStep, 0f, Mathf.Round(focus.z / GridStep) * GridStep);
-            var block = new MaterialPropertyBlock();
             block.SetColor("_Color", GridColor);
             target.DrawMesh(grid, Matrix4x4.Translate(origin), faded, 0, block);
         }
@@ -92,25 +98,25 @@ namespace SA.Inbetween.Clips.Editor
         void Prepare()
         {
             utility ??= new PreviewRenderUtility();
-            block ??= new MaterialPropertyBlock();
-            Materials();
-        }
-
-        static void Materials()
-        {
-            if (solid != null)
-                return;
-            var shader = Shader.Find("Hidden/Internal-Colored");
-            solid = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            PrepareGrid();
+            if (solid != null) return;
+            solid = new Material(Shader.Find("Hidden/Internal-Colored")) { hideFlags = HideFlags.HideAndDontSave };
             solid.SetInt("_Cull", (int)CullMode.Off);
             solid.SetInt("_ZWrite", 1);
+            joint = Sphere();
+            bone = Bone();
+        }
+
+        void PrepareGrid()
+        {
+            block ??= new MaterialPropertyBlock();
+            if (faded != null) return;
+            var shader = Shader.Find("Hidden/Internal-Colored");
             faded = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent };
             faded.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
             faded.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
             faded.SetInt("_Cull", (int)CullMode.Off);
             faded.SetInt("_ZWrite", 0);
-            joint = Sphere();
-            bone = Bone();
             grid = Grid();
         }
 

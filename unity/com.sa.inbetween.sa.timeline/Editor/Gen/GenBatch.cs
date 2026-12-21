@@ -7,6 +7,7 @@ using UnityEngine.Timeline;
 
 namespace SA.Inbetween.Timeline.Editor
 {
+    [global::Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class GenBatch
     {
         public const string Argument = "-genTimeline";

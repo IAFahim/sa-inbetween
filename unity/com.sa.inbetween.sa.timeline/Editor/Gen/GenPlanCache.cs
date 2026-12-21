@@ -6,7 +6,8 @@ using UnityEngine.Timeline;
 
 namespace SA.Inbetween.Timeline.Editor
 {
-    public static class GenPlanCache
+    [global::Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+    public static partial class GenPlanCache
     {
         const double Fresh = 0.25;
 
