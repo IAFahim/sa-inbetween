@@ -27,20 +27,20 @@ public class EndpointHalfTurnKernelSpec
         };
 
         foreach (var firstFlip in new[] { false, true })
-        foreach (var secondFlip in new[] { false, true })
-        {
-            var first = firstFlip ? Negate(q0) : q0;
-            var second = secondFlip ? Negate(q1) : q1;
-            Assert.Equal(0.0, RotationMath.Mul(RotationMath.Conj(first), second).W);
-            for (var i = 0; i <= 4; i++)
+            foreach (var secondFlip in new[] { false, true })
             {
-                var t = i * 0.25;
-                var halfAngle = t * Math.PI * 0.5;
-                var s = Math.Sin(halfAngle);
-                var expected = RotationMath.Mul(q0, new Quat(axis.X * s, axis.Y * s, axis.Z * s, Math.Cos(halfAngle)));
-                SameRotation(expected, RotationMath.Slerp(first, second, t));
+                var first = firstFlip ? Negate(q0) : q0;
+                var second = secondFlip ? Negate(q1) : q1;
+                Assert.Equal(0.0, RotationMath.Mul(RotationMath.Conj(first), second).W);
+                for (var i = 0; i <= 4; i++)
+                {
+                    var t = i * 0.25;
+                    var halfAngle = t * Math.PI * 0.5;
+                    var s = Math.Sin(halfAngle);
+                    var expected = RotationMath.Mul(q0, new Quat(axis.X * s, axis.Y * s, axis.Z * s, Math.Cos(halfAngle)));
+                    SameRotation(expected, RotationMath.Slerp(first, second, t));
+                }
             }
-        }
     }
 
     [Theory]

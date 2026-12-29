@@ -41,8 +41,11 @@ public class EndpointHalfTurnSpec
         var targetMinus = Ok.Value(Poses.Parse(minus));
         var config = GenerationConfigs.Default with
         {
-            AllowedTokenMin = 6, AllowedTokenMax = 16, CorrectGeneratedDiff = true,
-            HeadingAlignmentX = 0f, HeadingAlignmentZ = 1f
+            AllowedTokenMin = 6,
+            AllowedTokenMax = 16,
+            CorrectGeneratedDiff = true,
+            HeadingAlignmentX = 0f,
+            HeadingAlignmentZ = 1f
         };
         var prediction = new float[NetworkShapes.OutputFrames * NetworkShapes.OutputWidth];
         for (var f = 0; f < NetworkShapes.OutputFrames; f++)
